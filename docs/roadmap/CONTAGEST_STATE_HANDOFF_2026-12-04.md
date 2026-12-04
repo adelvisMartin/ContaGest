@@ -66,6 +66,12 @@ El endpoint de checks del main reportó 162 resultados; esta sesión inspeccion�
 
 **Regla de publicación:** no aprobar un PR de código ni declarar DONE por mergeable=true, por una prueba aislada, por mocks, por un run del SHA anterior, ni por checks skipped. PostgreSQL desechable; ninguna base compartida dev/prod; limpieza incluso ante fallo. Respetar el lockfile del repo: este monorepo usa npm y package-lock.json/npm ci; no introducir pnpm sin migración aprobada del proyecto.
 
+### Incidente reproducido por CI durante el PR documental #1400 (04-12, SHA original 29b7564473488531adbcb20136ea058fcc40936b)
+
+**VERIFIED, no inferencia:** [workflow validate run 47356071594](https://github.com/adelvisMartin/ContaGest/actions/runs/47356071594), job 145120812150, paso Characterization and contract tests, FAIL. En tests/crm_client_preflight_v760.test.mjs:94–111 el caso *compiled-backend asset copy includes every declared CRM ESM dependency and preserves bytes* falló exactamente con AssertionError / deepStrictEqual en línea 111. Expected: 8 assets definidos en el test. Actual: 9 assets declarados en backend/scripts/copy-runtime-assets.mjs. El asset adicional existente es src/modules/imports/delimitedImportParser.mjs. El PR #1400 solo modificó archivos .md, de modo que esta desincronización es anterior a la edición documental.
+
+**Siguiente acción mínima propuesta, NO ejecutada:** confirmar el archivo original y la dependencia del parser, alinear el fixture de prueba con el manifiesto real (sin retirar el asset ni debilitar la aserción de igualdad/copia de bytes), correr ese test, npm run lint/build y el gate completo en un PR de código independiente; jamás editar la suite solo para lograr verde si la declaración real resulta incorrecta. Etiquetar este incidente con su SHA, test/línea/expected/actual, y no atribuirle falsamente un error de documentación. Los pasos de browser/WCAG de ese PR requerían lectura de resultados finalizados por separado.
+
 ## 5. Mapa de arquitectura y owners (leer código antes de editar)
 
 | Dominio | Propiedad en repositorio | Contratos/invariantes |
