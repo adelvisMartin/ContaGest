@@ -8,6 +8,7 @@ import { COOKIE_NAMES, readCookie } from '../auth/sessionCookies.js';
 import { recordRateLimit } from '../observability/metrics.js';
 import { requestLogger, requestRouteTemplate, sanitizeLogValue } from '../observability/logger.js';
 import { canonicalCorsOrigin } from './cors-origin.policy.mjs';
+import { authenticatedExpensiveRateKey } from './authenticated-expensive-rate.policy.mjs';
 
 
 function explicitProductionSecretReady(value?: string) {
@@ -47,7 +48,7 @@ export const corsPolicy = cors({
     'x-hipico-received-at', 'x-hipico-supersedes-id', 'x-hipico-filename', 'x-hipico-source-message-id', 'x-hipico-sender',
     'X-Import-Filename', 'X-Clinical-Metadata', 'X-File-Name'
   ],
-  exposedHeaders: ['x-request-id', 'Idempotency-Replayed', 'X-Pagination-Has-More', 'X-Pagination-Next-Skip'],
+  exposedHeaders: ['x-request-id', 'Idempotency-Replayed', 'X-Pagination-Has-More', 'X-Pagination-Next-Skip', 'Retry-After', 'RateLimit-Limit', 'RateLimit-Remaining', 'RateLimit-Reset', 'RateLimit-Policy'],
   maxAge: 600
 });
 
@@ -100,6 +101,25 @@ export const expensiveOperationRateLimit = rateLimit({
   legacyHeaders: false,
   message: { ok: false, error: 'Se alcanzó el límite temporal para esta operación de alto costo. Intenta nuevamente en un minuto.' },
   handler: rateLimitHandler('expensive_operation')
+});
+
+/** Additional authenticated actor ceiling; transport/IP limits still apply.
+ * Default MemoryStore is process-local, not a fleet-wide quota or device binding.
+ */
+export const authenticatedExpensiveRateLimit = rateLimit({
+  windowMs: 60_000,
+  limit: isProd ? 12 : 60,
+  skip: (req) => req.method.toUpperCase() === 'OPTIONS' ||
+    authenticatedExpensiveRateKey((req as any).context) === null,
+  keyGenerator: (req) => {
+    const key = authenticatedExpensiveRateKey((req as any).context);
+    if (key === null) throw new Error('AUTHENTICATED_RATE_LIMIT_CONTEXT_REQUIRED');
+    return key;
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { ok: false, error: 'Se alcanzó el límite temporal para esta operación de alto costo. Intenta nuevamente en un minuto.' },
+  handler: rateLimitHandler('authenticated_expensive_operation')
 });
 
 export const authRateLimit = rateLimit({
