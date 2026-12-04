@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import crypto from 'node:crypto';
+import { createRequire } from 'node:module';
+const ts = createRequire(new URL('../backend/package.json', import.meta.url))('typescript');
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -147,6 +149,50 @@ function scanManifest(reader,resolveSchema,basePath='/api/v1') {
 function scanRouterTree(reader,startFile,basePath,resolveSchema,seen,routes){const key=`${startFile}@${basePath}`;if(seen.has(key)||!reader.exists(startFile))return;seen.add(key);const source=reader.read(startFile);routes.push(...scanRouteCalls(source,startFile,basePath,resolveSchema));if(startFile.endsWith('/modules/index.ts')){const manifest=scanManifest(reader,resolveSchema,basePath);routes.push(...manifest.routes);for(const mount of manifest.mounts)scanRouterTree(reader,mount.file,mount.base,resolveSchema,seen,routes);}for(const mount of parseMounts(source,startFile,basePath,reader))scanRouterTree(reader,mount.file,mount.base,resolveSchema,seen,routes);}
 // #652: fingerprint only the schema authority reachable from each request.
 // A global corpus hash falsely marks every unrelated endpoint as breaking.
+// Static local Zod declarations have a narrower authority than route handlers.
+// Unknown/dynamic expressions deliberately retain the original whole-file guard.
+export function staticLocalZodSchema(source, identifier) {
+  const file=ts.createSourceFile('schema.ts',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS);
+  if(file.parseDiagnostics.length)return null;
+  const declarations=new Map();
+  let zodImport=null;
+  for(const stmt of file.statements){
+    if(ts.isImportDeclaration(stmt)&&ts.isStringLiteral(stmt.moduleSpecifier)&&stmt.moduleSpecifier.text==='zod'){
+      const bindings=stmt.importClause?.namedBindings;
+      if(bindings&&ts.isNamedImports(bindings)&&bindings.elements.some(e=>!e.isTypeOnly&&e.name.text==='z'&&!e.propertyName))zodImport=stmt.getText(file);
+    }
+    if(ts.isVariableStatement(stmt)&&(stmt.declarationList.flags&ts.NodeFlags.Const)){
+      for(const d of stmt.declarationList.declarations)if(ts.isIdentifier(d.name)&&d.initializer)declarations.set(d.name.text,d);
+    }
+  }
+  if(!zodImport)return null;
+  const entries=new Map(), visiting=new Set();
+  // No transforms, callbacks, computed members, external values, or executable
+  // expressions are interpreted. Their contracts remain conservatively hashed.
+  const methods=new Set(['object','string','number','boolean','enum','array','literal','uuid','regex','trim','min','max','int','default','strict','optional','nullable','nullish','positive','nonnegative','finite','email','url','length']);
+  const visit=(node)=>{
+    if(ts.isIdentifier(node))return node.text==='z'||resolve(node.text);
+    if(ts.isStringLiteral(node)||ts.isNumericLiteral(node)||node.kind===ts.SyntaxKind.RegularExpressionLiteral||[ts.SyntaxKind.TrueKeyword,ts.SyntaxKind.FalseKeyword,ts.SyntaxKind.NullKeyword].includes(node.kind))return true;
+    if(ts.isPrefixUnaryExpression(node))return [ts.SyntaxKind.PlusToken,ts.SyntaxKind.MinusToken].includes(node.operator)&&ts.isNumericLiteral(node.operand);
+    if(ts.isArrayLiteralExpression(node))return node.elements.every(visit);
+    if(ts.isObjectLiteralExpression(node))return node.properties.every(p=>ts.isPropertyAssignment(p)&&(ts.isIdentifier(p.name)||ts.isStringLiteral(p.name)||ts.isNumericLiteral(p.name))&&visit(p.initializer));
+    if(ts.isCallExpression(node)&&!node.questionDotToken&&!node.typeArguments&&ts.isPropertyAccessExpression(node.expression)&&!node.expression.questionDotToken&&methods.has(node.expression.name.text))return visit(node.expression.expression)&&node.arguments.every(visit);
+    return false;
+  };
+  const resolve=(name)=>{
+    if(entries.has(name))return true;
+    const d=declarations.get(name);
+    if(!d||visiting.has(name))return false;
+    visiting.add(name);
+    const supported=visit(d.initializer);
+    visiting.delete(name);
+    if(supported)entries.set(name,d.getText(file));
+    return supported;
+  };
+  if(!resolve(identifier))return null;
+  return zodImport+'\n'+[...entries].sort(([a],[b])=>a.localeCompare(b)).map(([name,definition])=>name+'='+definition).join('\n');
+}
+
 function schemaResolver(reader) {
   const sources=new Map(), imports=new Map(), fingerprints=new Map();
   const get=(file)=>{
@@ -178,7 +224,10 @@ function schemaResolver(reader) {
       const target=targets(ownerFile).get(identifier);
       if(target)return fingerprintTree(target);
       const localDefinition=new RegExp('\\b(?:const|let|var|function)\\s+'+identifier+'\\b');
-      if(localDefinition.test(get(ownerFile)))return fingerprintTree(ownerFile);
+      if(localDefinition.test(get(ownerFile))){
+        const staticSchema=staticLocalZodSchema(get(ownerFile),identifier);
+        return staticSchema===null?fingerprintTree(ownerFile):fingerprint(staticSchema);
+      }
     }
     // Unknown origins are not considered safe: preserve fail-closed corpus
     // detection until a source schema can be resolved.

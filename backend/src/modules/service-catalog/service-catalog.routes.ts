@@ -103,7 +103,14 @@ router.get('/public',asyncHandler(async(req,res)=>{
   const pagination=listQuery.parse(req.query);
   const tenantId=ctx(req).tenantId;
   const rows=await prisma.serviceDefinition.findMany({
-    where:{tenantId,status:'active',visibility:'public'},
+    // Product and location lifecycles can change independently after publication.
+    // Filter in SQL before pagination: no stale public offers or misleading page headers.
+    where:{tenantId,status:'active',visibility:'public',
+      product:{is:{tenantId,active:true}},
+      OR:[
+        {modality:'remote'},
+        {locations:{some:{tenantId,location:{is:{tenantId,status:'active'}}}}}
+      ]},
     select:{id:true,tenantId:true,categoryId:true,name:true,description:true,status:true,
       visibility:true,version:true,modality:true,durationMinutes:true},
     orderBy:[{name:'asc'},{id:'asc'}],take:pagination.take+1,skip:pagination.skip

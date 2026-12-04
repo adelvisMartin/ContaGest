@@ -85,7 +85,9 @@ test('#849 catalog page continuation stays tenant-scoped and excludes sentinel r
   assert.match(service,/where:\{tenantId:ctx\(req\)\.tenantId/);
   assert.match(service,/take:take\+1,skip/);
   assert.match(service,/rows\.slice\(0,take\)/);
-  assert.match(publicListing,/where:\{tenantId,status:'active',visibility:'public'\}/);
+  assert.match(publicListing,/where:\{tenantId,status:'active',visibility:'public',/);
+  assert.match(publicListing,/product:\{is:\{tenantId,active:true\}\}/);
+  assert.match(publicListing,/locations:\{some:\{tenantId,location:\{is:\{tenantId,status:'active'\}\}\}\}/);
   assert.match(publicListing,/take:pagination\.take\+1,skip:pagination\.skip/);
   assert.match(publicListing,/projectPublicServiceCatalog\(\{tenantId,rows:rows\.slice\(0,pagination\.take\)\}\)/);
 });
