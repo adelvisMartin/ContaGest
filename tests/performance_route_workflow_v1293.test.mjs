@@ -39,3 +39,11 @@ test('#1293 route lab CI retains exact candidate checkout and Chromium gate', ()
   assert.match(source, /run: npm run perf:routes:1293/);
   assert.match(source, /run: npx playwright install --with-deps chromium/);
 });
+
+test('#1293 Vite dev transport does not override the served HMR origin', () => {
+  const config = readFileSync(new URL('../frontend/vite.config.js', import.meta.url), 'utf8');
+  const server = config.split('  server: {')[1]?.split('  preview: {')[0];
+  assert.ok(server);
+  assert.match(server, /strictPort: true/);
+  assert.doesNotMatch(server, /hmr\s*:/, 'HMR must derive the host and protocol from the served page');
+});

@@ -14,7 +14,7 @@ function report(candidateSha,step=10){
     productionWebVitalsStatus:'NOT_VERIFIED',authenticatedApiAndPostgresStatus:'NOT_EXECUTED',
     budgetsRatified:false,routes:Array.from({length:60},(_,i)=>({
       route:'route-'+i,family:'qa',risk:'high',metrics:Object.fromEntries(keys.map(k=>
-        [k,k==='lcpMs'?{status:'INSUFFICIENT_OBSERVATIONS',samples:0,p75:null}:
+        [k,k==='lcpMs'?{status:'INSUFFICIENT_OBSERVATIONS',samples:0,p50:null,p75:null,p95:null}:
         {status:'LAB_REPEATED_ONLY',samples:5,p50:step,p75:step+5,p95:step+10}]))
     }))};
 }
@@ -44,4 +44,20 @@ test('#1293 fails closed for spoofed metrics and route drift',()=>{
  delete candidate.routes[0].metrics.fakeToken;
  candidate.routes[0].route='other';
  assert.throws(()=>compareRouteLabHeads({baseline,candidate}),/ROUTE_MISMATCH/);
+});
+
+test('#1293 rejects duplicate routes, unsafe campaign IDs and impossible sample counts',()=>{
+ const check=(mutate,code)=>{
+   const baseline=report(sha),candidate=report(other);
+   mutate(baseline,candidate);
+   assert.throws(()=>compareRouteLabHeads({baseline,candidate}),code);
+ };
+ check((b,c)=>{b.routes[1].route=b.routes[0].route;c.routes[1].route=c.routes[0].route;},/REPORT_INVALID/);
+ check((b,c)=>{c.runIds[0]='../untrusted';},/REPORT_INVALID/);
+ check((b,c)=>{c.routes[0].metrics.routeReadyMs.samples=6;},/METRIC_INVALID/);
+ check((b,c)=>{c.campaignCount=6;c.runIds.push('f');},/METRIC_INVALID/);
+ check((b,c)=>{c.routes[0].metrics.lcpMs.samples=5;},/METRIC_INVALID/);
+ check((b,c)=>{c.routes[0].metrics.lcpMs.p50=12;},/METRIC_INVALID/);
+ check((b,c)=>{c.routes[0].metrics.jsTransferBytes.p75=15.5;},/METRIC_INVALID/);
+ check((b,c)=>{c.routes[0].metrics.routeReadyMs={status:'INSUFFICIENT_OBSERVATIONS',samples:0,p50:null,p75:null,p95:null};},/METRIC_INVALID/);
 });
