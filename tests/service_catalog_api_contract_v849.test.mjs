@@ -77,3 +77,12 @@ test('#849 active onsite/hybrid services never lose their final eligible locatio
   assert.match(body,/locationCount<=1\)denied\('SERVICE_LOCATION_REQUIRED'/);
   assert.ok(body.indexOf('locationCount<=1') < body.indexOf('await tx.serviceLocationEligibility.deleteMany('));
 });
+
+test('#849 public projection rechecks canonical product and active location before paging',()=>{
+  const scope=routes.split("router.get('/public'")[1].split("router.get('/services'")[0];
+  assert.match(scope,/product:\{is:\{tenantId,active:true\}\}/);
+  assert.match(scope,/\{modality:'remote'\}/);
+  assert.match(scope,/locations:\{some:\{tenantId,location:\{is:\{tenantId,status:'active'\}\}\}\}/);
+  assert.ok(scope.indexOf('product:{is:')<scope.indexOf('take:pagination.take+1'));
+  assert.match(scope,/projectPublicServiceCatalog\(/);
+});
