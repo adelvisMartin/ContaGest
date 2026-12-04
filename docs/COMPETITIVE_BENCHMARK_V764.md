@@ -183,3 +183,7 @@ documentación oficial); wger (AGPLv3+). No se copiaron código ni assets.
 Las fuentes no contrastadas en vivo mantienen su categoría y no pasan a
 `EXISTS` sin evidencia de implementación ContaGest. Incidencias #720, #849,
 #1293, #1364 siguen sus propios criterios y gates.
+
+## 2026-12-04 — Reconciliación de dos filas históricas MISSING
+
+Baseline inspeccionado: `1d69c8cc1da5545b6633ad56c5d18d7e882bb0d2`. Las 33 filas se mantienen, sin copiar código externo. VEOSS-016 y VEOSS-020 pasan de MISSING histórico a **PARTIAL / SOURCE_INSPECTED**, porque existen rutas y almacenamiento específicos. En CRM se observaron lead/opportunity tenant-scoped y auditoría; no se acredita quote/conversión completa. En Projects se observaron Project/Task/TimeEntry y captura de tarifa bajo flag; el propio store mantiene `invoiceAuthorized=false`, `linkedInvoiceId=null`. No se habilita el flag ni se cambia billing. Los issues #760 y #761 conservaron el alcance en #757 por consolidación; el estado administrativo no verifica el runtime. El resto de la matriz conserva su clasificación anterior y su nivel de evidencia. No se realizaron pruebas PG17 o browser para certificar paridad. El validador exige referencia de fuente y residual explícito y rechaza convertir este metadato en PASS.
