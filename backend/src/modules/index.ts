@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { prisma } from '../database/prisma.js';
 import { requireTenant } from '../shared/middleware/context.js';
+import { authenticatedExpensiveRateLimit } from '../shared/middleware/security.js';
+import { EXPENSIVE_API_ROUTE_PREFIXES } from '../shared/middleware/authenticated-expensive-rate.policy.mjs';
 import { enforceCommercialSubscription } from '../shared/commercial/subscriptionMiddleware.js';
 import { requireCurrentLegalAcceptance } from '../shared/legal/legalAcceptanceMiddleware.js';
 import { writeAudit } from '../shared/services/audit.service.js';
@@ -14,6 +16,8 @@ const router = Router();
 router.use('/legal', legalRoutes);
 router.use(requireCurrentLegalAcceptance);
 router.use(enforceCommercialSubscription);
+// The outer app already ran requestContext; use the verified actor, not headers.
+router.use([...EXPENSIVE_API_ROUTE_PREFIXES], authenticatedExpensiveRateLimit);
 router.use(approvalExecutionGate);
 
 router.use((req, res, next) => {
