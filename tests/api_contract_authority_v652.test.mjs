@@ -11,6 +11,7 @@ import {
   compareApiContracts,
   normalizeApiPath,
   stableContractHash,
+  staticLocalZodSchema,
   validateEnvelopeSources,
 } from '../scripts/api-contract-authority-v652.mjs';
 
@@ -139,4 +140,16 @@ test('source-derived current candidate is conflict-free in shallow CI checkouts'
   assert.equal(evidence.manifest.schemaVersion, 652);
   assert.match(evidence.candidateSha, /^[0-9a-f]{40}$/);
   assert.deepEqual(evidence.manifest.conflicts, []);
+});
+
+
+test('static Zod fingerprint includes referenced declarations but not unrelated GET handler edits',()=>{
+  const source="import { z } from 'zod'; const id=z.string().uuid(); const schema=z.object({id:id,amount:z.number().min(-1)}).strict(); router.get('/read',()=>1);";
+  const fingerprint=staticLocalZodSchema(source,'schema');
+  assert.ok(fingerprint);
+  assert.equal(staticLocalZodSchema(source.replace('()=>1','()=>2'),'schema'),fingerprint);
+  assert.notEqual(staticLocalZodSchema(source.replace('.uuid()','.min(2)'),'schema'),fingerprint);
+  assert.notEqual(staticLocalZodSchema(source.replace('.min(-1)','.min(0)'),'schema'),fingerprint);
+  assert.equal(staticLocalZodSchema(source.replace('id:z','id:z'),'missing'),null);
+  assert.equal(staticLocalZodSchema(source.replace('id:z','id:z').replace('id:id','id:external()'),'schema'),null);
 });
