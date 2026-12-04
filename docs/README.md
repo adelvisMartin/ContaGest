@@ -2,6 +2,13 @@
 
 Este directorio es el punto de entrada para documentación técnica, operacional, de seguridad, QA y arquitectura. El índice debe acompañar los cambios del producto: una capacidad implementada sin runbook, contrato o evidencia verificable no debe presentarse como producción verificada.
 
+## Estado y traspaso a la próxima IA (corte 04-12-2026)
+
+- [Estado técnico integral, riesgos, CI vigente, histórico de conversaciones y mapa de pendientes #1391/#1394](roadmap/CONTAGEST_STATE_HANDOFF_2026-12-04.md).
+- [Brief de reanudación para ChatGPT/Codex, prioridad de fallos y protocolo exact-SHA](roadmap/CONTAGEST_NEXT_AI_BRIEF_2026-12-04.md).
+
+Estos documentos son fotografías consultivas; **no prevalecen** sobre AGENTS.md, ticket, GitHub vivo, código ni evidencias del SHA candidato.
+
 ## 1. Fuente de autoridad
 
 Antes de cambiar código o configuración:
