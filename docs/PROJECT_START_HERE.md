@@ -6,6 +6,10 @@
 **Auditoría fuente preservada íntegra:** [Auditoría Staff+/Principal 2026-10-15](audits/AUDITORIA_STAFF_CONTAGEST_CONTROL_HIPICO_2026-10-15.md) (274 líneas; incluye hallazgos, matriz de riesgos, comparativos, planificación y límites de verificación).  
 **Fecha/SHA de esa auditoría:** 2026-10-14/15; `main@01060d9938e282c133e7da18615fd8d9ea3ab195`. **Es una fotografía, no el HEAD que debe asumirse en el siguiente chat.**
 
+## Actualización de contexto — 4 de diciembre de 2026
+
+**Traspaso técnico verificado al 04-12-2026 (fotografía, no HEAD permanente):** [estado completo de ContaGest y Control Hípico](roadmap/CONTAGEST_STATE_HANDOFF_2026-12-04.md) y [brief operativo para la próxima IA](roadmap/CONTAGEST_NEXT_AI_BRIEF_2026-12-04.md). Complementan esta guía y la auditoría histórica; los issues #1391/#1394, GitHub/HEAD, AGENTS.md, código y evidencias SHA actuales siguen siendo la autoridad. Leer estos dos documentos después de AGENTS.md y **antes** de elegir una brecha de optimización. No declarar release GO por el mero merge de PR.
+
 ## 1. Secuencia de lectura obligatoria para un nuevo chat
 
 1. Leer [`AGENTS.md`](../AGENTS.md) **completo**; es la regla principal. Después, [`.agents/TICKET_EXECUTION_POLICY.md`](../.agents/TICKET_EXECUTION_POLICY.md), [Agent System v3](../.agents/context/AGENT_SYSTEM_V3.md) y [perfiles de agentes](../.agents/agents/).
