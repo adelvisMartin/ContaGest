@@ -57,7 +57,26 @@ export function validateCompetitiveBenchmark(input) {
     if (!['P0','P1','P2','N/A'].includes(f.priority)) errors.push('invalid priority: ' + f.id);
     if (!Number.isInteger(f.ownerIssue) || f.ownerIssue < 1) errors.push('gap without issue owner: ' + f.id);
     if (f.strategy !== 'DESIGN_FROM_BEHAVIOR_ONLY' || f.sourceReuse !== 'NONE') errors.push('unsafe implementation strategy: ' + f.id);
-    if (f.assessmentLevel !== 'INFERRED_FROM_BACKLOG' && f.assessmentLevel !== 'UNRESOLVED_REFERENCE') errors.push('unjustified runtime evidence: ' + f.id);
+    if (f.assessmentLevel === 'SOURCE_INSPECTED') {
+      const review = f.implementationReview;
+      if (f.status !== 'PARTIAL' || !review || typeof review !== 'object' ||
+          !/^[a-f0-9]{40}$/.test(review.baselineSha ?? '') ||
+          !/^\d{4}-\d{2}-\d{2}$/.test(review.reviewedDate ?? '') ||
+          review.runtimeEvidence !== 'NOT_EXECUTED' ||
+          !Number.isInteger(review.consolidatedOwnerIssue) || review.consolidatedOwnerIssue < 1 ||
+          typeof review.remaining !== 'string' || !review.remaining.trim() ||
+          !Array.isArray(review.sourcePaths) || review.sourcePaths.length < 1 || review.sourcePaths.length > 20 ||
+          new Set(review.sourcePaths).size !== review.sourcePaths.length ||
+          review.sourcePaths.some(p => typeof p !== 'string' || p.length > 240 ||
+            !/^backend\/src\/[A-Za-z0-9_/-]+\.(?:ts|mjs|js)$/.test(p) ||
+            p.split('/').some(part => part === '' || part === '.' || part === '..')))
+        errors.push('invalid source-only implementation review: ' + f.id);
+    } else {
+      if (f.assessmentLevel !== 'INFERRED_FROM_BACKLOG' && f.assessmentLevel !== 'UNRESOLVED_REFERENCE')
+        errors.push('unjustified runtime evidence: ' + f.id);
+      if (f.implementationReview !== undefined)
+        errors.push('source review without assessment authority: ' + f.id);
+    }
     if (s?.sourceLevel === 'UNRESOLVED' && (f.status !== 'NOT_APPLICABLE' || f.ownerIssue !== 764 || f.assessmentLevel !== 'UNRESOLVED_REFERENCE')) errors.push('unresolved vendor incorrectly actionable: ' + f.id);
     if (f.status === 'NOT_APPLICABLE' && f.priority !== 'N/A') errors.push('N/A priority mismatch: ' + f.id);
     if (f.status !== 'NOT_APPLICABLE' && f.priority === 'N/A') errors.push('actionable without priority: ' + f.id);

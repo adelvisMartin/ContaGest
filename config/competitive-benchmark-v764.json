@@ -414,15 +414,29 @@
       "module": "crm",
       "referenceFeature": "Prospecto→oportunidad→presupuesto",
       "pattern": "FLOW",
-      "status": "MISSING",
+      "status": "PARTIAL",
       "priority": "P2",
       "ownerIssue": 760,
-      "assessment": "#760 reporta ausencia en su baseline anterior; revalidar antes de ejecutar",
-      "assessmentLevel": "INFERRED_FROM_BACKLOG",
+      "assessment": "Código revisado: rutas CRM montadas en /modules/crm; captura de leads y oportunidades usa ModuleRecord tenant-scoped, RBAC, transición y auditoría transaccional. La conversión a cotización y E2E integral siguen sin acreditar.",
+      "assessmentLevel": "SOURCE_INSPECTED",
       "strategy": "DESIGN_FROM_BEHAVIOR_ONLY",
       "sourceReuse": "NONE",
       "referenceEvidenceLevel": "PROVISIONAL",
-      "referenceEvidenceUrl": null
+      "referenceEvidenceUrl": null,
+      "implementationReview": {
+        "baselineSha": "1d69c8cc1da5545b6633ad56c5d18d7e882bb0d2",
+        "reviewedDate": "2026-12-04",
+        "sourcePaths": [
+          "backend/src/modules/modules/modules.routes.ts",
+          "backend/src/modules/crm/crm-lead-store.mjs",
+          "backend/src/modules/crm/crm-opportunity-store.mjs",
+          "backend/src/modules/crm/crm-leads.routes.ts",
+          "backend/src/modules/crm/crm-opportunities.routes.ts"
+        ],
+        "remaining": "Conversión Client/Quote idempotente, linkage histórico y evidencia PG17/browser completa.",
+        "consolidatedOwnerIssue": 757,
+        "runtimeEvidence": "NOT_EXECUTED"
+      }
     },
     {
       "id": "VEOSS-017",
@@ -478,15 +492,29 @@
       "module": "projects",
       "referenceFeature": "Horas/proyectos→factura (idempotencia exigida a ContaGest, no atribuida al proveedor)",
       "pattern": "FLOW",
-      "status": "MISSING",
+      "status": "PARTIAL",
       "priority": "P2",
       "ownerIssue": 761,
-      "assessment": "#761 confirma falta de autoridad Project/TimeEntry en baseline",
-      "assessmentLevel": "INFERRED_FROM_BACKLOG",
+      "assessment": "Código revisado: rutas Project/Task/TimeEntry/rate snapshot montadas bajo /modules/projects, protegidas por CONTAGEST_PROJECTS_V761_ENABLE. Rate snapshot guarda invoiceAuthorized=false y linkedInvoiceId=null; no es facturación operativa.",
+      "assessmentLevel": "SOURCE_INSPECTED",
       "strategy": "DESIGN_FROM_BEHAVIOR_ONLY",
       "sourceReuse": "NONE",
       "referenceEvidenceLevel": "PROVISIONAL",
-      "referenceEvidenceUrl": null
+      "referenceEvidenceUrl": null,
+      "implementationReview": {
+        "baselineSha": "1d69c8cc1da5545b6633ad56c5d18d7e882bb0d2",
+        "reviewedDate": "2026-12-04",
+        "sourcePaths": [
+          "backend/src/modules/modules/modules.routes.ts",
+          "backend/src/modules/projects/project-record.routes.ts",
+          "backend/src/modules/projects/time-entry-record-store.ts",
+          "backend/src/modules/projects/time-entry-review-store.ts",
+          "backend/src/modules/projects/time-entry-rate-snapshot-store.ts"
+        ],
+        "remaining": "Cost-to-invoice idempotente, no double billing, enlace SalesInvoice/ledger y QA integral; no habilitar el flag por este benchmark.",
+        "consolidatedOwnerIssue": 757,
+        "runtimeEvidence": "NOT_EXECUTED"
+      }
     },
     {
       "id": "VEOSS-021",

@@ -112,3 +112,30 @@ test('#707 forged extension baseline cannot silently become release provenance',
   altered.ossVerticalExtensionReviewedAt='tomorrow';
   assert.match(validateCompetitiveBenchmark(altered).join(';'),/invalid vertical extension reviewed date/);
 });
+
+test('#707 current CRM and Projects source reviews cannot promote partial code to runtime parity',()=>{
+  for(const id of ['VEOSS-016','VEOSS-020']){
+    const row=original.features.find(f=>f.id===id);
+    assert.equal(row.status,'PARTIAL');
+    assert.equal(row.assessmentLevel,'SOURCE_INSPECTED');
+    assert.equal(row.implementationReview.runtimeEvidence,'NOT_EXECUTED');
+    assert.equal(row.implementationReview.consolidatedOwnerIssue,757);
+    for(const path of row.implementationReview.sourcePaths){
+      const source=readFileSync(new URL('../'+path,import.meta.url),'utf8');
+      assert.ok(source.length>0,path);
+    }
+    for(const mutate of [
+      f=>{f.implementationReview.runtimeEvidence='PASS';},
+      f=>{f.implementationReview.baselineSha='unknown';},
+      f=>{f.implementationReview.sourcePaths=['../../private.txt'];},
+      f=>{f.implementationReview.sourcePaths=['backend/src/../private.ts'];},
+      f=>{f.implementationReview.remaining='';},
+      f=>{f.status='EXISTS';},
+      f=>{f.assessmentLevel='INFERRED_FROM_BACKLOG';}
+    ]){
+      const candidate=clone();
+      mutate(candidate.features.find(f=>f.id===id));
+      assert.ok(validateCompetitiveBenchmark(candidate).length>0,id);
+    }
+  }
+});
