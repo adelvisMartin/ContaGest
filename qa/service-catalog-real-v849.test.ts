@@ -263,6 +263,34 @@ test('#849 catalog end-to-end: tenant binding, versioned steps and bilateral ass
   }
   assert.equal(publicRow.durationMinutes,35);
 
+  // A product or location may be deactivated by its own canonical owner after
+  // publication. The public list must fail closed without rewriting history.
+  await h.prisma.product.update({
+    where:{tenantId:h.tenant.id,id:ownProduct.id},data:{active:false}
+  });
+  try {
+    const hidden=await h.request('/service-catalog/public?take=1');
+    assert.equal(hidden.response.status,200);
+    assert.equal(hidden.data.services.some((s:any)=>s.id===created.id),false);
+    assert.equal(hidden.response.headers.get('X-Pagination-Has-More'),'false');
+  } finally {
+    await h.prisma.product.update({
+      where:{tenantId:h.tenant.id,id:ownProduct.id},data:{active:true}
+    });
+  }
+  await h.ok(`/business-locations/${location.id}/deactivate`,{method:'POST'});
+  try {
+    const hidden=await h.ok('/service-catalog/public');
+    assert.equal(hidden.services.some((s:any)=>s.id===created.id),false);
+    const admin=await h.ok(`/service-catalog/services/${created.id}`);
+    assert.equal(admin.version,5);
+    assert.equal(admin.status,'active');
+  } finally {
+    await h.ok(`/business-locations/${location.id}/reopen`,{method:'POST'});
+  }
+  const restored=await h.ok('/service-catalog/public');
+  assert.ok(restored.services.some((s:any)=>s.id===created.id));
+
   const audit=await h.prisma.auditLog.findMany({
     where:{tenantId:h.tenant.id,entityId:created.id}
   });
