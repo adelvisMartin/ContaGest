@@ -375,3 +375,7 @@ Competitive research may inspect public manuals, official APIs, changelogs, auth
 
 ## SIC Engineering Master Plan (2026-11-25)
 Read [docs/sic/ENGINEERING.md](docs/sic/ENGINEERING.md) before ticket work; use the repo-local `sic-orchestrator` and `sic-domain-review` skills when relevant. Existing project rules and verified contracts remain authoritative. These files do not grant permissions or certify a release.
+
+## Everything Claude Code (ECC) · bounded engineering advisory
+
+ECC is pinned in `agent-skills.lock.json` as `everything-claude-code`. The existing `contagest-erp-orchestrator` owns its use; see [the integration and role mapping](docs/AGENT_SKILLS_AND_MCP.md#everything-claude-code-ecc). After the v3 route is resolved, consult only the matching reviewed Markdown profile(s) if useful and available in the synchronized cache. Do not treat those profiles as ACTIVE skills, worker processes, additional authority or permission grants. Preserve the 2–4 ACTIVE skill cap and all mandatory specialist/release gates. No upstream plugin activation, hooks, installers, MCP, automatic memory, shell commands or permission changes. Never quarantine/skip tests, tolerate blocking HIGH/CRITICAL findings, or substitute upstream example infrastructure for the repository's actual npm/Playwright/PostgreSQL stack. No production or Hípico SOURCE access. Missing cache is unavailable advisory guidance, not a reason to bypass gates.

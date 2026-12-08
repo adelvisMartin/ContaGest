@@ -78,3 +78,7 @@ The status does not replace `agent:gates`, `agent:system:verify`,
 For large batches, keep PR/DB operations serial and assign independent
 domains only through the approved project capability router; the live report
 does not instantiate real worker agents on its own.
+
+## ECC advisory profiles
+
+Once the v3 route is established, consult the matching pinned ECC profile from the role mapping in `docs/AGENT_SKILLS_AND_MCP.md#everything-claude-code-ecc` if the reviewed cache is available. ECC is not a separate router, an ACTIVE skill, a delegated worker or a grant of tools. Use its checklists as advisory inputs to planning, architecture, source review and QA; project-owned role/skill decisions and exact-SHA evidence prevail. Do not execute commands copied from ECC, activate its plugin/hooks/MCP or weaken security/test gates. Missing cache leaves the normal project workflow unchanged.

@@ -434,6 +434,24 @@
         "references/signals.md",
         "references/observation-log.md"
       ]
+    },
+    {
+      "id": "everything-claude-code",
+      "kind": "github-skill",
+      "repo": "affaan-m/ECC",
+      "commit": "4adeee6732a12d1540f49a4d50a38ce8c97f9a53",
+      "license": "MIT",
+      "trustLevel": "reviewed-advisory-engineering",
+      "namespace": "ecc",
+      "vendorPaths": [
+        "LICENSE",
+        "agents/planner.md",
+        "agents/architect.md",
+        "agents/code-reviewer.md",
+        "agents/security-reviewer.md",
+        "agents/tdd-guide.md",
+        "agents/e2e-runner.md"
+      ]
     }
   ]
 }

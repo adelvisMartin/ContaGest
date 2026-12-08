@@ -50,3 +50,35 @@ See `docs/FOUR_WINDOW_TICKET_PROTOCOL_2026-10-14.md` for concurrent issue execut
 
 ## Codex/ChatGPT context helpers (2026-10-14)
 Three pinned and inert advisory sources are also registered: `richenyu/codex-smart-project-memory` (MIT), `romangalaxys10-spec/headroom-skill` (Apache-2.0), `rebelytics/one-skill-to-rule-them-all` (CC BY 4.0). Their local project adapters are `codex-project-memory`, `headroom` and `task-observer` respectively. These **do not** install Claude-Mem, run hooks, monitor users, or alter the v3 2–4 skill limit. See `docs/AGENT_CONTEXT_TOOLING_REVIEW_2026-10-14.md` for usage, source pins, licensing and safety boundaries.
+
+## Everything Claude Code (ECC)
+
+Source: [affaan-m/ECC](https://github.com/affaan-m/ECC), Affaan Mustafa, MIT, exact commit `4adeee6732a12d1540f49a4d50a38ce8c97f9a53` (reviewed 2026-12-08). Lock ID: `everything-claude-code`. ECC is admitted as **pinned advisory Markdown**, not a native Claude/Codex plugin or a runtime service. The six profiles and LICENSE are the only files allowlisted. No new router, ACTIVE skills, credentials, dependencies, automatic learning or background workers.
+
+Use the existing project-owned `contagest-erp-orchestrator` after routing the ticket. Consult only the matching profile(s) for an already-selected task; no additional routing slots or privileges.
+
+| ECC profile | When to consult | Project authority |
+|---|---|---|
+| planner | acceptance, dependencies, implementation sequence | ERP orchestrator |
+| architect | boundaries, interfaces, ADR trade-offs | ERP orchestrator and architecture/domain owners |
+| code-reviewer | independent diff, correctness and maintainability | project code-review and risk gates |
+| security-reviewer | auth, injection, secrets, financial/tenant trust boundaries | AppSec, tenant isolation and secure verification |
+| tdd-guide | red/green/refactor and edge-case design | project test contracts and isolated real PostgreSQL |
+| e2e-runner | journey design, semantic locators and artifact review | existing Playwright QA and release evidence |
+
+In an approved networked checkout, using Node 22 and the existing npm lockfile:
+
+```bash
+npm ci
+npm run skills:sync
+npm run skills:check
+npm run agent:system:verify
+npm run agent:system:test
+node scripts/agent-ticket-router.mjs gates --base main --type audit
+```
+
+The cache lives under `.agents/vendor/everything-claude-code/`. Open only the relevant allowlisted Markdown as a reference, not as executable instructions. A missing cache means ECC is unavailable for consultation; existing v3 routing continues. `skills:check` without a cache validates metadata only. A native plugin install, hook execution, or real multi-agent dispatch is **not** performed by these commands.
+
+Conflicts identified in the source review: ECC code-reviewer permits some HIGH findings at merge, and e2e-runner suggests quarantine/skip and additional browser tooling. ContaGest forbids those shortcuts: no HIGH/CRITICAL blockers waived, no skip/fixme/only/force, no new upstream installation commands, no remote DB or WhatsApp SOURCE access. TDD mocks are not evidence of PostgreSQL persistence. Do not adopt architecture examples as product requirements or permit upstream front matter to grant Bash/write access.
+
+Updates require a dedicated reviewed PR, immutable pin, license/allowlist review and the same gates. Rollback is a normal revert of the admission changes; remove only the ignored ECC cache via the approved local workflow. No application data or schema is involved.

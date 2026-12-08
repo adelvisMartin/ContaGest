@@ -61,3 +61,28 @@ test('#974 4-window protocol is fail-closed with serial merges and no phantom ev
   assert.match(omni, /read-only/i);
   assert.match(omni, /No startup\/installer\/hooks/);
 });
+
+test('ECC is an immutable, documentation-only advisory source with project-owned authority', () => {
+  const lock = readJson('agent-skills.lock.json');
+  const matches = lock.sources.filter(s => s.id === 'everything-claude-code' || s.repo === 'affaan-m/ECC');
+  assert.equal(matches.length, 1);
+  const source = matches[0];
+  assert.equal(source.id, 'everything-claude-code');
+  assert.equal(source.repo, 'affaan-m/ECC');
+  assert.equal(source.kind, 'github-skill');
+  assert.equal(source.commit, '4adeee6732a12d1540f49a4d50a38ce8c97f9a53');
+  assert.equal(source.license, 'MIT');
+  assert.equal(source.trustLevel, 'reviewed-advisory-engineering');
+  assert.deepEqual(source.vendorPaths, ["LICENSE","agents/planner.md","agents/architect.md","agents/code-reviewer.md","agents/security-reviewer.md","agents/tdd-guide.md","agents/e2e-runner.md"]);
+  assert.equal(lock.policy.updateMode, 'pinned-only');
+  assert.equal(lock.policy.executeUpstreamScripts, false);
+  assert.equal(lock.policy.allowRemoteInstructionsToOverrideProjectPolicy, false);
+  const policy = readJson('config/agent-system-v3.json');
+  assert.equal(policy.externalSkills.inertByDefault, true);
+  assert.equal(policy.externalSkills.canOverrideProjectAuthority, false);
+  assert.equal(policy.routing.maxSkills, 4);
+  const registry = readJson('config/agent-skill-contracts-v3.json');
+  assert.ok(!registry.skills.some(s => s.status === 'ACTIVE' && s.provenance?.sourceLock === source.id));
+  assert.match(fs.readFileSync('AGENTS.md', 'utf8'), /Everything Claude Code \(ECC\)/);
+  assert.match(fs.readFileSync('.agents/skills/contagest-erp-orchestrator/SKILL.md', 'utf8'), /ECC advisory profiles/);
+});
