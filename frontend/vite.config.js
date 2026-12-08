@@ -63,12 +63,9 @@ export default defineConfig({
   server: {
     host: '0.0.0.0',
     port: 8080,
-    strictPort: true,
-    hmr: {
-      host: 'localhost',
-      protocol: 'ws',
-      clientPort: 8080
-    }
+    // Derive the HMR endpoint from the served page, including host and protocol.
+    // Do not cross the loopback origin used by the browser QA isolation policy.
+    strictPort: true
   },
   preview: {
     host: '0.0.0.0',

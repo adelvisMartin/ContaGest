@@ -6,6 +6,9 @@ import { pathToFileURL } from 'node:url';
 import { labEnvironmentFingerprint } from './performance-route-campaign-v1293.mjs';
 
 const SHA=/^[a-f0-9]{40}$/;
+const RUN_ID=/^[a-zA-Z0-9_-]{1,80}$/;
+const OPTIONAL_METRICS=new Set(['lcpMs','cls']);
+const COUNTERS=new Set(['resourceCount','transferBytes','jsTransferBytes','cssTransferBytes','mockedApiRequests']);
 const METRICS=['routeReadyMs','lcpMs','cls','resourceCount','transferBytes',
   'jsTransferBytes','cssTransferBytes','mockedApiRequests'];
 const KEYSET=[...METRICS].sort().join('|');
@@ -25,8 +28,10 @@ export function compareRouteLabHeads({baseline,candidate}){
       report.authenticatedApiAndPostgresStatus!=='NOT_EXECUTED'||report.budgetsRatified!==false||
       !Number.isSafeInteger(report.campaignCount)||report.campaignCount<5||report.campaignCount>30||
       !Array.isArray(report.runIds)||report.runIds.length!==report.campaignCount||
+      report.runIds.some(id=>typeof id!=='string'||!RUN_ID.test(id))||
       new Set(report.runIds).size!==report.runIds.length||
-      !Array.isArray(report.routes)||report.routes.length!==60)fail('REPORT_INVALID');
+      !Array.isArray(report.routes)||report.routes.length!==60||
+      new Set(report.routes.map(row=>row?.route)).size!==60)fail('REPORT_INVALID');
   }
   if(baseline.candidateSha===candidate.candidateSha)fail('DIFFERENT_SHA_REQUIRED');
   if(labEnvironmentFingerprint(baseline.labEnvironment)!==
@@ -40,13 +45,16 @@ export function compareRouteLabHeads({baseline,candidate}){
     const metrics={};
     for(const key of METRICS){
       const b=before.metrics[key],c=after.metrics[key];
-      for(const item of [b,c]){
+      for(const [item,count] of [[b,baseline.campaignCount],[c,candidate.campaignCount]]){
         if(!item||!['LAB_REPEATED_ONLY','INSUFFICIENT_OBSERVATIONS'].includes(item.status)||
-          !Number.isSafeInteger(item.samples)||item.samples<0||item.samples>30||
+          !Number.isSafeInteger(item.samples)||item.samples<0||item.samples>count||
           (item.status==='LAB_REPEATED_ONLY'&&
-             (item.samples<5||![item.p50,item.p75,item.p95].every(valid)||
+             (item.samples!==count||![item.p50,item.p75,item.p95].every(valid)||
+              (COUNTERS.has(key)&&![item.p50,item.p75,item.p95].every(Number.isSafeInteger))||
               item.p50>item.p75||item.p75>item.p95))||
-          (item.status==='INSUFFICIENT_OBSERVATIONS'&&item.p75!==null))fail('METRIC_INVALID');
+          (item.status==='INSUFFICIENT_OBSERVATIONS'&&
+            (!OPTIONAL_METRICS.has(key)||item.samples>=count||
+             item.p50!==null||item.p75!==null||item.p95!==null)))fail('METRIC_INVALID');
       }
       const complete=b.status==='LAB_REPEATED_ONLY'&&c.status==='LAB_REPEATED_ONLY';
       metrics[key]=complete?{
