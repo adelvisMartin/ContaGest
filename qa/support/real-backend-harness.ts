@@ -49,10 +49,10 @@ export async function createRealBackendHarness(options: {
   assert.ok(platformPermission>0,'QA admin lacks platform.manage');
   // QA uses real server-bound sessions, exactly as production bearer tokens do.
   // Never bypass the sid/UserSession check in requestContext just for tests.
-  const fixtureSessionIds=new Set<string>();
-  async function issueSessionTokenFor(user:{id:string;email:string}){
+  const fixtureSessionIds=new Map<string,string>();
+  async function issueSessionTokenFor(user:{id:string;email:string},fixtureTenantId=tenant.id){
     const active=await prisma.userProfile.findFirst({
-      where:{id:user.id,tenantId:tenant.id,status:'active'},
+      where:{id:user.id,tenantId:fixtureTenantId,status:'active'},
       select:{email:true}
     });
     assert.equal(active?.email,user.email,'QA session requires an active user of the fixture tenant');
@@ -64,14 +64,14 @@ export async function createRealBackendHarness(options: {
       INSERT INTO public."UserSession"
         ("id","userId","tenantId","refreshHash","csrfHash","status","rotationCounter","expiresAt","metadata","createdAt","updatedAt")
       VALUES
-        (${id},${user.id},${tenant.id},${refreshHash},${csrfHash},'active',0,${expiresAt},'{"qaFixture":true}'::jsonb,now(),now())
+        (${id},${user.id},${fixtureTenantId},${refreshHash},${csrfHash},'active',0,${expiresAt},'{"qaFixture":true}'::jsonb,now(),now())
     `;
-    fixtureSessionIds.add(id);
-    return signAccessToken({id:user.id,email:user.email},tenant.id,id);
+    fixtureSessionIds.set(id,fixtureTenantId);
+    return signAccessToken({id:user.id,email:user.email},fixtureTenantId,id);
   }
   async function cleanupFixtureSessions(){
-    for(const id of fixtureSessionIds){
-      await prisma.$executeRaw`DELETE FROM public."UserSession" WHERE "id"=${id} AND "tenantId"=${tenant.id}`;
+    for(const [id,fixtureTenantId] of fixtureSessionIds){
+      await prisma.$executeRaw`DELETE FROM public."UserSession" WHERE "id"=${id} AND "tenantId"=${fixtureTenantId}`;
       fixtureSessionIds.delete(id);
     }
   }
