@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { assertFiscalRatioDefinition, assertRuleReview, assertRuleActivation, assertSupersession } from '../backend/src/modules/fiscal/fiscal-rule-governance-policy.ts';
+import { assertFiscalRatioDefinition, assertRuleReview, assertRuleActivation, assertSupersession, assertActiveFiscalRule } from '../backend/src/modules/fiscal/fiscal-rule-governance-policy.ts';
 const source={id:'s',tenantId:'tenantA',status:'REVIEWED',reference:'synthetic',contentSha256:'a'.repeat(64),reviewedBy:'sourceReviewer',reviewedAt:new Date('2026-01-01T00:00:00Z')};
 const draft={id:'r1',tenantId:'tenantA',ruleKey:'iva.synthetic',version:1,status:'DRAFT',createdBy:'creator',reviewedBy:null,activatedBy:null,legalSourceId:'s',legalSourceSha256:'a'.repeat(64),definition:{formula:'RATIO_MINOR_UNITS',numerator:1,denominator:10,basis:'taxable_minor'}};
 const reviewed={...draft,status:'REVIEWED',reviewedBy:'ruleReviewer'};
@@ -16,4 +16,10 @@ test('#751 guard migrations use paired PostgreSQL dollar quotes for provenance a
   assert.match(sql,/CREATE FUNCTION public\.contagest_751_guard_legal_source\(\)[\s\S]*?AS \$\$\s*BEGIN/);
   assert.match(sql,/RAISE EXCEPTION 'FISCAL_LEGAL_SOURCE_IMMUTABLE'[\s\S]*?END;\s*\$\$;/);
   assert.doesNotMatch(sql,/LANGUAGE plpgsql[\s\S]{0,50}AS \$(?!\$)/);
+});
+
+test('active rule use revalidates independent actors, legal hash and typed formula',()=>{
+ const active={...reviewed,status:'ACTIVE',activatedBy:'activator'};
+ assert.doesNotThrow(()=>assertActiveFiscalRule(active));
+ for(const changed of [{status:'SUPERSEDED'},{activatedBy:'creator'},{activatedBy:'ruleReviewer'},{reviewedBy:null},{legalSourceId:null},{legalSourceSha256:'not-hash'},{definition:{...draft.definition,formula:'eval'}}])deny(()=>assertActiveFiscalRule({...active,...changed}));
 });

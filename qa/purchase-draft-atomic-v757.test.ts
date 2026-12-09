@@ -107,6 +107,7 @@ test('#757 draft deletion is atomic, audited and tenant-scoped in disposable Pos
         { suffix: 'SUPPLIER', supplierId: supplier.id, productId: undefined },
         { suffix: 'PRODUCT', supplierId: undefined, productId: product.id },
       ];
+      const ledgerBefore=await h.prisma.ledgerEntry.count({where:{tenantId:h.tenant.id,source:'purchase'}});
       for (const row of rows) {
         const number = `${RUN}-REF-${row.suffix}`;
         await h.status('/purchases', 409, {
@@ -123,10 +124,18 @@ test('#757 draft deletion is atomic, audited and tenant-scoped in disposable Pos
         }), 0, 'A rejected reference cannot leave a PurchaseInvoice');
         assert.equal(await h.prisma.ledgerEntry.count({
           where: { tenantId: h.tenant.id, source: 'purchase' },
-        }), 0, 'A rejected draft must not post to the ledger');
+        }), ledgerBefore, 'A rejected draft must not add to the ledger');
       }
     } finally {
-      await h.prisma.tenant.delete({ where: { id: foreign.id } });
+      // Product creation owns a legacy price book and entry via #856 trigger.
+      // Clean only this run's new tenant; immutable snapshots remain protected.
+      await h.prisma.$transaction(async tx=>{
+        await tx.priceEntry.deleteMany({where:{tenantId:foreign.id,targetType:'product'}});
+        await tx.priceBook.deleteMany({where:{tenantId:foreign.id,code:'LEGACY_PRODUCT',isSystem:true}});
+        await tx.product.deleteMany({where:{tenantId:foreign.id}});
+        await tx.supplier.deleteMany({where:{tenantId:foreign.id}});
+        await tx.tenant.delete({where:{id:foreign.id}});
+      });
     }
   });
 

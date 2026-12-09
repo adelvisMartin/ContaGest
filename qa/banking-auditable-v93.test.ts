@@ -30,7 +30,7 @@ test('issue #93 banking balances are append-only and auditable on real PostgreSQ
 
   await t.test('generic CRUD rejects a client-supplied balance',async()=>{
     const result=await h.status('/bank-accounts',422,{method:'POST',body:body({bankName:`${RUN} Direct`,accountNo:`${RUN}-DIRECT`,currency:'USD',balance:'999.99'})});
-    assert.equal(result.payload?.message,'Datos inválidos');
+    assert.equal(result.payload?.message,'El cuerpo contiene campos no permitidos.');
     assert.equal(await h.prisma.bankAccount.count({where:{tenantId:h.tenant.id,accountNo:`${RUN}-DIRECT`}}),0);
   });
 

@@ -60,7 +60,7 @@ export function previewProductCsvImport(input){
    ||header.some(h=>!ALLOWED.has(h))||!header.includes('sku')||!header.includes('name'))
    fail('HEADERS_INVALID');
  /** @type {{row:number,sku:string,name:string,description:string}[]} */ const valid=[];
- /** @type {{row:number,code:string}[]} */ const errors=[];
+ /** @type {{row:number,code:string,column?:string|null}[]} */ const errors=[];
  const seen=new Set();
  for(let i=1;i<rows.length;i++){
   const cells=rows[i];
@@ -68,6 +68,7 @@ export function previewProductCsvImport(input){
   if(cells.length!==header.length){
    errors.push(Object.freeze({row:rowNo,code:'COLUMN_COUNT',column:null}));continue;
   }
+  const rawValues=Object.fromEntries(header.map((h,k)=>[h,cells[k]]));
   const values=Object.fromEntries(header.map((h,k)=>[h,cells[k].trim()]));
   const sku=values.sku||'',name=values.name||'',description=values.description||'';
   if(!SKU.test(sku)){
@@ -76,10 +77,10 @@ export function previewProductCsvImport(input){
   const unsafeText=value=>value.length>0 && (
    /[\x00-\x1f]/.test(value)||HIDDEN_TEXT_CONTROL.test(value)||FORMULA_PREFIX.test(value)
   );
-  if(name.length<2||name.length>160||unsafeText(name)){
+  if(name.length<2||name.length>160||unsafeText(rawValues.name||'')){
    errors.push(Object.freeze({row:rowNo,code:'UNSAFE_TEXT',column:'name'}));continue;
   }
-  if(description.length>1000||unsafeText(description)){
+  if(description.length>1000||unsafeText(rawValues.description||'')){
    errors.push(Object.freeze({row:rowNo,code:'UNSAFE_TEXT',column:'description'}));continue;
   }
   const identity=sku.toUpperCase();

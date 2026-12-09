@@ -143,7 +143,7 @@ test('issue #560 reconciles original and functional currency with audited FX lif
   assert.equal(exact(settlement.difference), '120.00');
 
   const eventCount = await h.prisma.$queryRaw<Array<{ count: bigint }>>`
-    SELECT COUNT(*)::bigint AS count FROM "FinancialFxEvent" WHERE "tenantId"=${h.tenant.id}::uuid AND "sourceId"=${sale.id}::uuid AND "kind"='realized'
+    SELECT COUNT(*)::bigint AS count FROM "FinancialFxEvent" WHERE "tenantId"=${h.tenant.id} AND "sourceId"=${sale.id} AND "kind"='realized'
   `;
   assert.equal(Number(eventCount[0]?.count || 0n), 1, 'retry must not duplicate FX events');
 

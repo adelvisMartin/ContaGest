@@ -120,7 +120,18 @@ function inferRoute({method,fullPath,callText,inherited,source,resolveSchema}) {
 }
 function scanRouteCalls(source,file,basePath,resolveSchema,routerNames='router|app') {
   const routes=[]; const re=new RegExp(`\\b(?:${routerNames})\\.(get|post|put|patch|delete|options|head)\\s*\\(\\s*(['\"])([^'\"]+)\\2`,'g');
-  for(const match of source.matchAll(re)){const open=source.indexOf('(',match.index);routes.push(inferRoute({method:match[1],fullPath:normalizeApiPath(basePath,match[3]),callText:balancedCall(source,open),inherited:inheritedGuards(source,match.index),source:file,resolveSchema}));} return routes;
+  for(const match of source.matchAll(re)){
+    const open=source.indexOf('(',match.index);
+    const callText=balancedCall(source,open);
+    // app.ts registers a method-scoped body parser before the real media router.
+    // Only this reviewed, middleware-only signature is excluded. Any additional
+    // handler or changed signature remains visible to duplicate-route detection.
+    const mediaParserOnly=file==='backend/src/app.ts' && match[1]==='post' &&
+      match[3]==='/api/v1/media/upload' &&
+      /^\s*(['"])\/api\/v1\/media\/upload\1\s*,\s*csrfProtection\s*,\s*express\.json\(\s*\{\s*limit\s*:\s*(['"])5mb\2\s*\}\s*\)\s*$/.test(callText);
+    if(mediaParserOnly)continue;
+    routes.push(inferRoute({method:match[1],fullPath:normalizeApiPath(basePath,match[3]),callText,inherited:inheritedGuards(source,match.index),source:file,resolveSchema}));
+  } return routes;
 }
 function parseMounts(source,file,basePath,reader){const imports=importMap(source,file,reader);const mounts=[];for(const match of source.matchAll(/\b(?:app|router)\.use\s*\(\s*(['"])(\/[^'"]*)\1/g)){const args=balancedCall(source,source.indexOf('(',match.index));for(const[name,target]of imports)if(new RegExp(`\\b${name}\\b`).test(args))mounts.push({file:target,base:normalizeApiPath(basePath,match[2])});}return mounts;}
 function scanManifest(reader,resolveSchema,basePath='/api/v1') {
@@ -151,24 +162,60 @@ function scanRouterTree(reader,startFile,basePath,resolveSchema,seen,routes){con
 // A global corpus hash falsely marks every unrelated endpoint as breaking.
 // Static local Zod declarations have a narrower authority than route handlers.
 // Unknown/dynamic expressions deliberately retain the original whole-file guard.
-export function staticLocalZodSchema(source, identifier) {
+export function staticLocalZodSchema(source, identifier, resolveReviewedImport = () => null) {
   const file=ts.createSourceFile('schema.ts',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS);
   if(file.parseDiagnostics.length)return null;
-  const declarations=new Map();
+  const declarations=new Map(), reviewedImports=new Map();
   let zodImport=null;
   for(const stmt of file.statements){
     if(ts.isImportDeclaration(stmt)&&ts.isStringLiteral(stmt.moduleSpecifier)&&stmt.moduleSpecifier.text==='zod'){
       const bindings=stmt.importClause?.namedBindings;
       if(bindings&&ts.isNamedImports(bindings)&&bindings.elements.some(e=>!e.isTypeOnly&&e.name.text==='z'&&!e.propertyName))zodImport=stmt.getText(file);
     }
+    if(ts.isImportDeclaration(stmt)&&ts.isStringLiteral(stmt.moduleSpecifier)&&!stmt.importClause?.isTypeOnly){
+      const bindings=stmt.importClause?.namedBindings;
+      if(bindings&&ts.isNamedImports(bindings)){
+        for(const element of bindings.elements){
+          if(element.isTypeOnly||element.propertyName)continue;
+          const name=element.name.text;
+          if(name==='decimalSchema'||name==='normalizePosScanCode'){
+            const evidence=resolveReviewedImport(name,stmt.moduleSpecifier.text);
+            if(evidence)reviewedImports.set(name,evidence);
+          }
+        }
+      }
+    }
     if(ts.isVariableStatement(stmt)&&(stmt.declarationList.flags&ts.NodeFlags.Const)){
       for(const d of stmt.declarationList.declarations)if(ts.isIdentifier(d.name)&&d.initializer)declarations.set(d.name.text,d);
     }
   }
   if(!zodImport)return null;
-  const entries=new Map(), visiting=new Set();
-  // No transforms, callbacks, computed members, external values, or executable
-  // expressions are interpreted. Their contracts remain conservatively hashed.
+  const entries=new Map(), visiting=new Set(), usedImports=new Map();
+  // Only explicitly recognized schema-building syntax is projected. Unknown
+  // callbacks, computed members and dynamic expressions retain the full-tree
+  // fallback. Reviewed helper bodies and their imports are hashed, not run.
+  const useImport=(name)=>{
+    if(!reviewedImports.has(name))return false;
+    usedImports.set(name,reviewedImports.get(name));
+    return true;
+  };
+  const isCoercion=(expr)=>ts.isPropertyAccessExpression(expr)&&
+    !expr.questionDotToken&&ts.isIdentifier(expr.expression)&&
+    expr.expression.text==='z'&&expr.name.text==='coerce';
+  const isReviewedSkuRefinement=(node)=>{
+    if(!ts.isArrowFunction(node)||node.modifiers?.length||node.typeParameters||
+      node.parameters.length!==1)return false;
+    const param=node.parameters[0], body=node.body;
+    if(!ts.isIdentifier(param.name)||param.initializer||param.dotDotDotToken||
+      !ts.isBinaryExpression(body)||body.operatorToken.kind!==ts.SyntaxKind.EqualsEqualsEqualsToken||
+      !ts.isIdentifier(body.right)||body.right.text!==param.name.text)return false;
+    const call=body.left;
+    return ts.isCallExpression(call)&&!call.questionDotToken&&!call.typeArguments&&
+      ts.isIdentifier(call.expression)&&call.expression.text==='normalizePosScanCode'&&
+      call.arguments.length===1&&ts.isIdentifier(call.arguments[0])&&
+      call.arguments[0].text===param.name.text&&param.name.text!=='normalizePosScanCode'&&
+      useImport('normalizePosScanCode');
+  };
   const methods=new Set(['object','string','number','boolean','enum','array','literal','uuid','regex','trim','min','max','int','default','strict','optional','nullable','nullish','positive','nonnegative','finite','email','url','length']);
   const visit=(node)=>{
     if(ts.isIdentifier(node))return node.text==='z'||resolve(node.text);
@@ -176,7 +223,18 @@ export function staticLocalZodSchema(source, identifier) {
     if(ts.isPrefixUnaryExpression(node))return [ts.SyntaxKind.PlusToken,ts.SyntaxKind.MinusToken].includes(node.operator)&&ts.isNumericLiteral(node.operand);
     if(ts.isArrayLiteralExpression(node))return node.elements.every(visit);
     if(ts.isObjectLiteralExpression(node))return node.properties.every(p=>ts.isPropertyAssignment(p)&&(ts.isIdentifier(p.name)||ts.isStringLiteral(p.name)||ts.isNumericLiteral(p.name))&&visit(p.initializer));
-    if(ts.isCallExpression(node)&&!node.questionDotToken&&!node.typeArguments&&ts.isPropertyAccessExpression(node.expression)&&!node.expression.questionDotToken&&methods.has(node.expression.name.text))return visit(node.expression.expression)&&node.arguments.every(visit);
+    if(ts.isCallExpression(node)&&!node.questionDotToken&&!node.typeArguments){
+      const expr=node.expression;
+      if(ts.isIdentifier(expr)&&expr.text==='decimalSchema')
+        return useImport('decimalSchema')&&node.arguments.every(visit);
+      if(ts.isPropertyAccessExpression(expr)&&!expr.questionDotToken){
+        if(isCoercion(expr.expression)&&['date','number','string','boolean','bigint'].includes(expr.name.text))
+          return node.arguments.length===0;
+        if(expr.name.text==='refine')
+          return visit(expr.expression)&&node.arguments.length===1&&isReviewedSkuRefinement(node.arguments[0]);
+        if(methods.has(expr.name.text))return visit(expr.expression)&&node.arguments.every(visit);
+      }
+    }
     return false;
   };
   const resolve=(name)=>{
@@ -190,7 +248,8 @@ export function staticLocalZodSchema(source, identifier) {
     return supported;
   };
   if(!resolve(identifier))return null;
-  return zodImport+'\n'+[...entries].sort(([a],[b])=>a.localeCompare(b)).map(([name,definition])=>name+'='+definition).join('\n');
+  return [zodImport,...[...entries].sort(([a],[b])=>a.localeCompare(b)).map(([name,definition])=>name+'='+definition),
+    ...[...usedImports].sort(([a],[b])=>a.localeCompare(b)).map(([name,evidence])=>name+'@'+evidence)].join('\n');
 }
 
 function schemaResolver(reader) {
@@ -225,7 +284,12 @@ function schemaResolver(reader) {
       if(target)return fingerprintTree(target);
       const localDefinition=new RegExp('\\b(?:const|let|var|function)\\s+'+identifier+'\\b');
       if(localDefinition.test(get(ownerFile))){
-        const staticSchema=staticLocalZodSchema(get(ownerFile),identifier);
+        const staticSchema=staticLocalZodSchema(get(ownerFile),identifier,(name,specifier)=>{
+          const resolved=resolveRelativeImport(ownerFile,specifier,reader);
+          const expected=name==='decimalSchema'?'backend/src/shared/financial/zod.ts':
+            name==='normalizePosScanCode'?'backend/src/modules/pos/pos-scan-code.ts':null;
+          return expected&&resolved===expected?expected+':'+fingerprintTree(expected):null;
+        });
         return staticSchema===null?fingerprintTree(ownerFile):fingerprint(staticSchema);
       }
     }

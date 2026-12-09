@@ -26,3 +26,10 @@ test('#778 IGTF issuance requires a reviewed tenant taxpayer profile and snapsho
   assert.match(routes,/const requiresProfile = requiresVerifiedTaxpayerProfile\(req\.body\.module, req\.body\.kind\)/);
   assert.match(routes,/requiresProfile\s*\? await getEffectiveTaxpayerProfile\(tx, ctx\.tenantId, effectiveAt\)/);
 });
+
+test('#774 runtime profile lookup checks reviewed source identity and hash after ambiguity validation',()=>{
+ const repo=readFileSync(new URL('../backend/src/modules/fiscal/taxpayer-profile.repository.ts',import.meta.url),'utf8');
+ const lookup=repo.split('export async function getEffectiveTaxpayerProfile(')[1].split('export async function transitionTaxpayerProfile(')[0];
+ assert.ok(lookup.indexOf('resolveActiveTaxpayerProfile(profiles')<lookup.indexOf('FROM public."FiscalLegalSource"'));
+ for(const field of ['profile.legalSourceId','profile.sourceReference','profile.sourceContentSha256','"reviewedBy"<>"createdBy"','TAXPAYER_PROFILE_SOURCE_MISSING'])assert.ok(lookup.includes(field),field);
+});

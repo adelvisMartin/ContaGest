@@ -122,9 +122,9 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          dropdb -h 127.0.0.1 -U postgres --if-exists contagest_ledger_v91
-          createdb -h 127.0.0.1 -U postgres -T contagest_ledger_v91_e2e contagest_ledger_v91
-          psql -h 127.0.0.1 -U postgres -d contagest_ledger_v91 -Atc 'select current_database(), current_setting('"'"'server_version'"'"');' | tee clone-v91.log
+          dropdb -h 127.0.0.1 -U postgres --if-exists contagest_ledger_v91_run_e2e
+          createdb -h 127.0.0.1 -U postgres -T contagest_ledger_v91_e2e contagest_ledger_v91_run_e2e
+          psql -h 127.0.0.1 -U postgres -d contagest_ledger_v91_run_e2e -Atc 'select current_database(), current_setting('"'"'server_version'"'"');' | tee clone-v91.log
 
       - name: Verificar skills y routing determinista
         shell: bash
@@ -149,8 +149,8 @@ jobs:
 
       - name: API real DRAFT → POSTED, ventas, compras, reversos y tenant A↔B
         env:
-          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/contagest_ledger_v91?schema=public
-          DIRECT_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/contagest_ledger_v91?schema=public
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/contagest_ledger_v91_run_e2e?schema=public
+          DIRECT_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/contagest_ledger_v91_run_e2e?schema=public
         shell: bash
         run: |
           set -o pipefail
@@ -162,7 +162,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          psql -h 127.0.0.1 -U postgres -d contagest_ledger_v91 \
+          psql -h 127.0.0.1 -U postgres -d contagest_ledger_v91_run_e2e \
             -v ON_ERROR_STOP=1 \
             -f qa/postgres-ledger-posting-v91.sql 2>&1 | tee ledger-db-real-v91.log
 
@@ -183,8 +183,8 @@ jobs:
 
       - name: Regresión financiera histórica
         env:
-          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/contagest_ledger_v91?schema=public
-          DIRECT_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/contagest_ledger_v91?schema=public
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/contagest_ledger_v91_run_e2e?schema=public
+          DIRECT_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/contagest_ledger_v91_run_e2e?schema=public
         shell: bash
         run: |
           set -o pipefail
@@ -205,17 +205,17 @@ jobs:
         run: |
           {
             echo '=== PostgreSQL ==='
-            psql -h 127.0.0.1 -U postgres -d contagest_ledger_v91 -Atc 'select version();' || true
+            psql -h 127.0.0.1 -U postgres -d contagest_ledger_v91_run_e2e -Atc 'select version();' || true
             echo '=== Migraciones canónicas ==='
-            psql -h 127.0.0.1 -U postgres -d contagest_ledger_v91 -Atc 'select migration_name || chr(9) || finished_at from "_prisma_migrations" where rolled_back_at is null order by finished_at;' || true
+            psql -h 127.0.0.1 -U postgres -d contagest_ledger_v91_run_e2e -Atc 'select migration_name || chr(9) || finished_at from "_prisma_migrations" where rolled_back_at is null order by finished_at;' || true
             echo '=== LedgerEntry metadata ==='
-            psql -h 127.0.0.1 -U postgres -d contagest_ledger_v91 -Atc "select column_name || chr(9) || data_type || chr(9) || is_nullable from information_schema.columns where table_schema='public' and table_name='LedgerEntry' and column_name in ('posted','postedAt','postedBy','reversalOfId') order by column_name;" || true
+            psql -h 127.0.0.1 -U postgres -d contagest_ledger_v91_run_e2e -Atc "select column_name || chr(9) || data_type || chr(9) || is_nullable from information_schema.columns where table_schema='public' and table_name='LedgerEntry' and column_name in ('posted','postedAt','postedBy','reversalOfId') order by column_name;" || true
             echo '=== Triggers #91 ==='
-            psql -h 127.0.0.1 -U postgres -d contagest_ledger_v91 -Atc "select event_object_table || chr(9) || trigger_name || chr(9) || action_timing from information_schema.triggers where trigger_name in ('LedgerEntry_lifecycle_guard','LedgerLine_posted_guard','LedgerEntry_period_gate') order by trigger_name;" || true
+            psql -h 127.0.0.1 -U postgres -d contagest_ledger_v91_run_e2e -Atc "select event_object_table || chr(9) || trigger_name || chr(9) || action_timing from information_schema.triggers where trigger_name in ('LedgerEntry_lifecycle_guard','LedgerLine_posted_guard','LedgerEntry_period_gate') order by trigger_name;" || true
             echo '=== Constraints #91 ==='
-            psql -h 127.0.0.1 -U postgres -d contagest_ledger_v91 -Atc "select conname || chr(9) || contype::text from pg_constraint where conname in ('LedgerEntry_reversalOfId_key','LedgerEntry_reversalOfId_fkey','LedgerEntry_posted_metadata_check') order by conname;" || true
+            psql -h 127.0.0.1 -U postgres -d contagest_ledger_v91_run_e2e -Atc "select conname || chr(9) || contype::text from pg_constraint where conname in ('LedgerEntry_reversalOfId_key','LedgerEntry_reversalOfId_fkey','LedgerEntry_posted_metadata_check') order by conname;" || true
             echo '=== Audit events #91 ==='
-            psql -h 127.0.0.1 -U postgres -d contagest_ledger_v91 -Atc "select action || chr(9) || count(*) from \"AuditLog\" where action in ('ledger.entry.posted','ledger.entry.reversed') group by action order by action;" || true
+            psql -h 127.0.0.1 -U postgres -d contagest_ledger_v91_run_e2e -Atc "select action || chr(9) || count(*) from \"AuditLog\" where action in ('ledger.entry.posted','ledger.entry.reversed') group by action order by action;" || true
           } > ledger-inventory-v91.log 2>&1
 
       - name: Conservar evidencia SHA-bound #91

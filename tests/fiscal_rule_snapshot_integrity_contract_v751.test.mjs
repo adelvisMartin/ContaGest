@@ -14,6 +14,8 @@ test('#751 does not conceal overlapping rules or trust unchecked document snapsh
   assert.equal(repository.includes('SELECT DISTINCT ON ("ruleKey")'), false);
   assert.ok(repository.includes('FISCAL_RULE_AMBIGUOUS'));
   assert.ok(repository.includes('assertFiscalRuleVersionIntegrity(rule, input.tenantId'));
+  assert.ok(repository.includes('assertActiveFiscalRule(rule)'));
+  assert.ok(repository.includes('s."reviewedBy" <> s."createdBy"'));
   assert.ok(repository.includes('assertFiscalRuleSnapshotIntegrity(snapshot, tenantId)'));
   assert.ok(repository.includes('SELECT "tenantId", "ruleKey", "ruleVersion"'));
   assert.ok(migration.includes('BEFORE UPDATE OR DELETE ON public."FiscalDocumentRuleSnapshot"'));

@@ -54,6 +54,7 @@ test('issue #92 financial idempotency is transactional on real PostgreSQL',async
     const saleId=[...ids][0] as string;auditEntityIds.push(saleId);
     assert.equal(await h.prisma.salesInvoice.count({where:{tenantId:h.tenant.id,number}}),1);
     assert.equal(await h.prisma.ledgerEntry.count({where:{tenantId:h.tenant.id,source:'sales',sourceId:saleId}}),1);
+    assert.equal(await h.prisma.auditLog.count({where:{tenantId:h.tenant.id,entity:'salesInvoice',entityId:saleId,action:'create'}}),1,'Sale and its audit must commit exactly once');
     const record=await h.prisma.idempotencyRecord.findUnique({where:{tenantId_scope_keyHash:{tenantId:h.tenant.id,scope:'sales.create',keyHash:hashIdempotencyKey(key('SALE20'))}}});
     assert.equal(record?.status,'succeeded');
     assert.equal(record?.resourceId,saleId);
@@ -70,6 +71,7 @@ test('issue #92 financial idempotency is transactional on real PostgreSQL',async
     const reversalIds=new Set(results.map((result:any)=>result.data.reversalId).filter(Boolean));
     assert.equal(reversalIds.size,1,'Concurrent sale cancellation returned multiple reversals');
     assert.equal(await h.prisma.ledgerEntry.count({where:{tenantId:h.tenant.id,source:'manual',sourceId:`sales-cancel:${sale.id}`}}),1,'Concurrent sale cancellation created duplicate reversals');
+    assert.equal(await h.prisma.auditLog.count({where:{tenantId:h.tenant.id,entity:'salesInvoice',entityId:sale.id,action:'cancel'}}),1,'Sale cancellation audit must commit exactly once');
     const stored=await h.prisma.salesInvoice.findUnique({where:{id:sale.id}});
     assert.equal(stored?.status,'cancelled');
   });
@@ -83,6 +85,7 @@ test('issue #92 financial idempotency is transactional on real PostgreSQL',async
     const purchaseId=[...ids][0] as string;auditEntityIds.push(purchaseId);
     assert.equal(await h.prisma.purchaseInvoice.count({where:{tenantId:h.tenant.id,number}}),1);
     assert.equal(await h.prisma.ledgerEntry.count({where:{tenantId:h.tenant.id,source:'purchase',sourceId:purchaseId}}),1);
+    assert.equal(await h.prisma.auditLog.count({where:{tenantId:h.tenant.id,entity:'PurchaseInvoice',entityId:purchaseId,action:'create'}}),1,'Purchase and its audit must commit exactly once');
   });
 
   await t.test('different keys cannot race a purchase cancellation into duplicate reversals',async()=>{
@@ -94,6 +97,7 @@ test('issue #92 financial idempotency is transactional on real PostgreSQL',async
     const results=await Promise.all(Array.from({length:5},(_,index)=>h.request(path,{method:'PATCH',headers:headers(`PURCHASE-CANCEL-${index}`),body})));
     for(const result of results)assert.equal(result.response.status,200,`${path} -> ${result.response.status}: ${JSON.stringify(result.payload)}`);
     assert.equal(await h.prisma.ledgerEntry.count({where:{tenantId:h.tenant.id,source:'manual',sourceId:`purchase-cancel:${purchase.id}`}}),1,'Distinct idempotency keys raced into duplicate purchase reversals');
+    assert.equal(await h.prisma.auditLog.count({where:{tenantId:h.tenant.id,entity:'PurchaseInvoice',entityId:purchase.id,action:'cancel'}}),1,'Distinct keys must not duplicate the cancellation audit');
     const stored=await h.prisma.purchaseInvoice.findUnique({where:{id:purchase.id}});
     assert.equal(stored?.status,'cancelled');
   });

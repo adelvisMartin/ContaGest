@@ -263,6 +263,13 @@ test('admin API configures formatting; invoices auto-number; explicit import num
   assert.equal(firstSale.data.number, `${salesPrefix}0001`);
   assert.equal(replaySale.data.id, firstSale.data.id);
   assert.equal(replaySale.response.headers.get('Idempotency-Replayed'), 'true');
+  assert.equal(replaySale.data.issueDate,firstSale.data.issueDate,'Server-generated issue date must not change on replay');
+  const changed = await request('/sales', {
+    method: 'POST', headers: { 'Idempotency-Key': idemKey },
+    body: JSON.stringify({...saleBody,lines:[{...saleBody.lines[0],unitPrice:'11'}]})
+  });
+  assert.equal(changed.response.status,409);
+  assert.equal(changed.payload.code,'IDEMPOTENCY_KEY_REUSED');
 
   const explicitNumber = `IMPORT-${runId}`;
   const explicitSale = await expectOk('/sales', {

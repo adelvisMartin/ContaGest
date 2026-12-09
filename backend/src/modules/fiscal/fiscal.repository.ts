@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../../database/prisma.js';
 import { HttpError } from '../../shared/http.js';
 import { assertFiscalRuleSnapshotIntegrity, assertFiscalRuleVersionIntegrity, fiscalEvidenceHash } from './fiscal-rule-snapshot-integrity.js';
-import { assertRuleReview, assertRuleActivation, assertSupersession, assertFiscalRatioDefinition, type LegalEvidence, type VersionEvidence } from './fiscal-rule-governance-policy.js';
+import { assertRuleReview, assertRuleActivation, assertSupersession, assertFiscalRatioDefinition, assertActiveFiscalRule, type LegalEvidence, type VersionEvidence } from './fiscal-rule-governance-policy.js';
 export { fiscalEvidenceHash } from './fiscal-rule-snapshot-integrity.js';
 
 export type FiscalDb = Pick<Prisma.TransactionClient, '$queryRaw' | '$executeRaw'>;
@@ -242,6 +242,8 @@ export async function resolveFiscalRules(db: FiscalDb, input: { tenantId: string
     WHERE r."tenantId" = ${input.tenantId}
       AND r."ruleKey" IN (${Prisma.join(input.ruleKeys)})
       AND r."status" = 'ACTIVE' AND s."status" = 'REVIEWED'
+      AND s."reviewedBy" IS NOT NULL AND s."reviewedBy" <> s."createdBy"
+      AND s."reviewedAt" IS NOT NULL
       AND r."legalSourceSha256" = s."contentSha256"
       AND r."effectiveFrom" <= ${input.effectiveAt}
       AND (r."effectiveTo" IS NULL OR r."effectiveTo" > ${input.effectiveAt})
@@ -257,7 +259,10 @@ export async function resolveFiscalRules(db: FiscalDb, input: { tenantId: string
     throw new HttpError(409, 'Más de una regla fiscal vigente coincide con el selector.', { code: 'FISCAL_RULE_AMBIGUOUS' });
   }
   try {
-    for (const rule of rows) assertFiscalRuleVersionIntegrity(rule, input.tenantId, input.effectiveAt);
+    for (const rule of rows) {
+      assertActiveFiscalRule(rule);
+      assertFiscalRuleVersionIntegrity(rule, input.tenantId, input.effectiveAt);
+    }
   } catch {
     throw new HttpError(409, 'La regla fiscal vigente no conserva evidencia íntegra.', { code: 'FISCAL_RULE_EVIDENCE_INTEGRITY' });
   }

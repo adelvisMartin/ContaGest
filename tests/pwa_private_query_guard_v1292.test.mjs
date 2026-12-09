@@ -247,7 +247,14 @@ test('#1292 both PWA cache migrations evict pre-hardening data without crossing 
   });
   const hipico = makeWorker(WORKERS[1], { existingCacheKeys: [oldErp, oldHipico, erp.cacheName] });
   assert.match(erp.cacheName, /v563-3-assets$/);
-  assert.match(hipico.cacheName, /shell-r39-/);
+  const revision=Number(hipico.cacheName.match(/^hipico-control-.*-shell-r(\d+)-/)?.[1]);
+  assert.ok(Number.isSafeInteger(revision)&&revision>=39,'Hípico must retain the privacy migration revision floor');
+  const previousHipico=hipico.cacheName.replace(/-shell-r\d+-/,`-shell-r${revision-1}-`);
+  const activeHipico=makeWorker(WORKERS[1],{existingCacheKeys:[previousHipico,hipico.cacheName,erp.cacheName]});
+  await activeHipico.fireActivate();
+  assert.ok(activeHipico.deletedCacheNames.includes(previousHipico),'upgrade must evict immediate predecessor');
+  assert.ok(!activeHipico.deletedCacheNames.includes(hipico.cacheName),'upgrade must preserve current cache');
+  assert.ok(!activeHipico.deletedCacheNames.includes(erp.cacheName),'upgrade must preserve ERP cache');
   await erp.fireActivate();
   await hipico.fireActivate();
   assert.ok(erp.deletedCacheNames.includes(oldErp));
