@@ -18,9 +18,8 @@ async function stubCaptcha(page,handler){
     // Explicitly model the credentialed CORS response of that API; do not
     // relax the production browser's origin or CSP policy.
     const origin=route.request().headers()['origin'];
-    if(origin && !['http://127.0.0.1:8080','http://localhost:8080'].includes(origin)){
-      return route.abort();
-    }
+    const pageOrigin=new URL(route.request().frame().url()).origin;
+    if(origin && origin!==pageOrigin)return route.abort();
     const fixture={
       fulfill:(options)=>route.fulfill({...options,headers:{...options.headers,
         ...(origin?{'access-control-allow-origin':origin,'access-control-allow-credentials':'true'}:{})}}),
@@ -63,14 +62,14 @@ test.describe('#221 CAPTCHA/login fail-closed and recovery',()=>{
       await responseGate;
       await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(challenge('delayed'))});
     });
+    let ui;
     try{
-      const ui=await openLogin(page);
+      ui=await openLogin(page);
       await expect(ui.form).toHaveAttribute('data-captcha-ready','false');
       await expect(ui.answer).toBeDisabled();
       await expect(ui.submit).toBeDisabled();
       await expect(ui.question).toContainText('cargando');
     }finally{releaseChallenge();}
-    const ui={form:page.locator('#loginForm'),answer:page.locator('#login-captchaAnswer'),submit:page.locator('#btnLoginSubmit'),token:page.locator('[data-captcha-token]')};
     await expect(ui.form).toHaveAttribute('data-captcha-ready','true');
     await expect(ui.answer).toBeEnabled();
     await expect(ui.submit).toBeEnabled();
@@ -158,6 +157,23 @@ test.describe('#221 CAPTCHA/login fail-closed and recovery',()=>{
     await expect(ui.form).toHaveAttribute('data-captcha-ready','true');
     await expect(ui.token).toHaveValue(/qa221-attempt-2-/);
     expect(attempts).toBe(2);
+  });
+
+  test('a challenge event belonging to a detached login form cannot invalidate the current challenge',async({page})=>{
+    await stubCaptcha(page,async(route)=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(challenge('current'))}));
+    const ui=await openLogin(page);
+    await expect(ui.form).toHaveAttribute('data-captcha-ready','true');
+    const before=await ui.form.getAttribute('data-captcha-expires-at');
+    const originalToken=await ui.token.inputValue();
+    await page.evaluate(()=>{
+      const detached=document.createElement('form');
+      detached.id='loginForm';
+      window.dispatchEvent(new CustomEvent('cg:captcha-challenge',{detail:{form:detached,expiresAt:Date.now()-1000}}));
+    });
+    await expect(ui.form).toHaveAttribute('data-captcha-ready','true');
+    await expect(ui.form).toHaveAttribute('data-captcha-expires-at',before);
+    await expect(ui.token).toHaveValue(originalToken);
+    await expect(ui.submit).toBeEnabled();
   });
 
   test('submit is blocked when the signed CAPTCHA token is missing',async({page})=>{
