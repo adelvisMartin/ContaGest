@@ -97,7 +97,8 @@ test('real PostgreSQL/API adversarial suite and local verification integration a
   assert.match(qa,/CROSS_TENANT_REFERENCE/);
   assert.match(qa,/404/);
   assert.match(qa,/409/);
-  assert.match(qa,/\$executeRawUnsafe|\$queryRawUnsafe/);
+  assert.match(qa,/\$executeRaw`/);
+  assert.doesNotMatch(qa,/\$executeRawUnsafe|\$queryRawUnsafe/);
   assert.match(runner,/tenant-isolation-adversarial-v641/);
 });
 
