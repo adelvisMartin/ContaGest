@@ -68,7 +68,7 @@ export function validateCompetitiveBenchmark(input) {
           !Array.isArray(review.sourcePaths) || review.sourcePaths.length < 1 || review.sourcePaths.length > 20 ||
           new Set(review.sourcePaths).size !== review.sourcePaths.length ||
           review.sourcePaths.some(p => typeof p !== 'string' || p.length > 240 ||
-            !/^backend\/src\/[A-Za-z0-9_/-]+\.(?:ts|mjs|js)$/.test(p) ||
+            !/^backend\/src\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(?:ts|mjs|js)$/.test(p) ||
             p.split('/').some(part => part === '' || part === '.' || part === '..')))
         errors.push('invalid source-only implementation review: ' + f.id);
     } else {
