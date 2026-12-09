@@ -4,6 +4,7 @@ import { prisma } from '../../database/prisma.js';
 import { asyncHandler, HttpError, ok } from '../../shared/http.js';
 import { requirePermission, requireTenant } from '../../shared/middleware/context.js';
 import { validateBody } from '../../shared/middleware/validate.js';
+import { validateTenantMutationReferences } from '../../shared/middleware/tenant-reference-guard.js';
 import { assertBalanced, assertPeriodOpen, inverseLedgerLines, salesInvoiceLinesForLedger } from '../accounting/accounting.service.js';
 import { resolveSemanticPostingAccounts } from '../chart-accounts/account-role.repository.js';
 import { writeAudit } from '../../shared/services/audit.service.js';
@@ -217,6 +218,7 @@ router.post('/', requirePermission('sales.manage'), validateBody(saleSchema), as
       return { ...sale, ledgerEntryId: ledger?.id || null };
     }
   }, async (tx) => {
+    await validateTenantMutationReferences(tx, ctx.tenantId, '/sales', req.body);
     if (req.body.status !== 'draft') await assertPeriodOpen(ctx.tenantId, req.body.fiscalPeriod, tx);
     const policy = await getFxPolicy(ctx.tenantId, tx);
     const fx = resolveFxContext({
@@ -307,14 +309,14 @@ router.post('/', requirePermission('sales.manage'), validateBody(saleSchema), as
       });
       ledgerEntryId = ledger.id;
     }
-    return { data: { ...sale, ledgerEntryId }, resourceType: 'SalesInvoice', resourceId: sale.id };
+    const data = { ...sale, ledgerEntryId };
+    await writeAudit({ tenantId: ctx.tenantId, userId: ctx.userId, action: 'create', entity: 'salesInvoice', entityId: sale.id, after: JSON.parse(JSON.stringify(data)), ipAddress: ctx.ip, userAgent: ctx.userAgent }, tx);
+    return { data, resourceType: 'SalesInvoice', resourceId: sale.id };
   });
 
   res.setHeader('Idempotency-Replayed', execution.replayed ? 'true' : 'false');
   if (execution.replayed) {
     await writeAudit({ tenantId: ctx.tenantId, userId: ctx.userId, action: 'idempotency.replay', entity: 'salesInvoice', entityId: (execution.data as any).id, after: { scope: 'sales.create', recordId: execution.recordId, originalRequestId: execution.originalRequestId, requestId: requestId(req) }, ipAddress: ctx.ip, userAgent: ctx.userAgent });
-  } else {
-    await writeAudit({ tenantId: ctx.tenantId, userId: ctx.userId, action: 'create', entity: 'salesInvoice', entityId: (execution.data as any).id, after: execution.data, ipAddress: ctx.ip, userAgent: ctx.userAgent });
   }
   ok(res, execution.data, execution.responseCode);
 }));
@@ -324,7 +326,6 @@ router.patch('/:id/cancel', requirePermission('sales.manage'), validateBody(canc
   const actorId = requireActor(ctx);
   const saleId = req.params.id;
   const scope = 'sales.cancel';
-  let beforeSale: any = null;
 
   const execution = await runFinancialIdempotentMutation({
     tenantId: ctx.tenantId,
@@ -345,7 +346,6 @@ router.patch('/:id/cancel', requirePermission('sales.manage'), validateBody(canc
 
     const sale = await tx.salesInvoice.findFirst({ where: { id: saleId, tenantId: ctx.tenantId }, include: { lines: true } });
     if (!sale) throw new HttpError(404, 'Venta no encontrada.');
-    beforeSale = sale;
     if (sale.status === 'draft') throw new HttpError(409, 'Los borradores se eliminan; no se anulan.');
 
     const originals = await tx.ledgerEntry.findMany({
@@ -404,14 +404,14 @@ router.patch('/:id/cancel', requirePermission('sales.manage'), validateBody(canc
       reversalId = reversal.id;
     }
     const cancelled = await tx.salesInvoice.update({ where: { id: sale.id }, data: { status: 'cancelled' }, include: { lines: true } });
-    return { data: { sale: cancelled, reversalId, reversedEntries: [original.id], alreadyCancelled: false }, resourceType: 'SalesInvoice', resourceId: sale.id };
+    const data = { sale: cancelled, reversalId, reversedEntries: [original.id], alreadyCancelled: false };
+    await writeAudit({ tenantId: ctx.tenantId, userId: actorId, action: 'cancel', entity: 'salesInvoice', entityId: sale.id, before: JSON.parse(JSON.stringify(sale)), after: JSON.parse(JSON.stringify({ ...data, reason: req.body.reason || 'Anulación solicitada desde Ventas', reversalFiscalPeriod: req.body.reversalFiscalPeriod || sale.fiscalPeriod })), ipAddress: ctx.ip, userAgent: ctx.userAgent }, tx);
+    return { data, resourceType: 'SalesInvoice', resourceId: sale.id };
   });
 
   res.setHeader('Idempotency-Replayed', execution.replayed ? 'true' : 'false');
   if (execution.replayed) {
     await writeAudit({ tenantId: ctx.tenantId, userId: ctx.userId, action: 'idempotency.replay', entity: 'salesInvoice', entityId: saleId, after: { scope, recordId: execution.recordId, originalRequestId: execution.originalRequestId, requestId: requestId(req) }, ipAddress: ctx.ip, userAgent: ctx.userAgent });
-  } else {
-    await writeAudit({ tenantId: ctx.tenantId, userId: ctx.userId, action: 'cancel', entity: 'salesInvoice', entityId: saleId, before: beforeSale, after: { ...execution.data, reason: req.body.reason || 'Anulación solicitada desde Ventas', reversalFiscalPeriod: req.body.reversalFiscalPeriod || beforeSale?.fiscalPeriod }, ipAddress: ctx.ip, userAgent: ctx.userAgent });
   }
   ok(res, execution.data, execution.responseCode);
 }));
