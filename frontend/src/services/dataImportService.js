@@ -150,6 +150,25 @@ function normalizeRecord(record, type) {
   return record;
 }
 
+/** Validate the server envelope before decoding a bounded, values-only XLSX. */
+export function decodeMasterXlsxPage(page,type){
+  const encoded=page?.xlsxBase64;
+  if(page?.type!==type||page?.format!=='xlsx'||!Number.isSafeInteger(page.count)||
+    page.count<0||page.count>500||typeof page.hasMore!=='boolean'||
+    (page.hasMore?typeof page.nextCursor!=='string'||!page.count:page.nextCursor!==null)||
+    typeof encoded!=='string'||encoded.length>Math.ceil(2*1024*1024/3)*4||
+    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)){
+    throw new Error('El servidor devolvió un archivo XLSX inválido.');
+  }
+  const decoded=atob(encoded);
+  const bytes=Uint8Array.from(decoded,char=>char.charCodeAt(0));
+  if(bytes.length<4||bytes.length>2*1024*1024||
+    bytes[0]!==0x50||bytes[1]!==0x4b||bytes[2]!==0x03||bytes[3]!==0x04){
+    throw new Error('La exportación XLSX no tiene un formato válido.');
+  }
+  return bytes;
+}
+
 export const DataImportService = {
   async parseFile(file, type) {
     if(Number(file.size||0)>MAX_FILE_BYTES)throw new Error('El archivo supera el límite de 5 MB.');
@@ -200,9 +219,10 @@ export const DataImportService = {
     return rows.map((row,index)=>{const missing=required.filter((field)=>row[field]===undefined||String(row[field]).trim()==='');return{index:index+1,ok:missing.length===0,missing,row};});
   },
   buildTemplateCsv(type) {return (IMPORT_TEMPLATES[type]||[]).join(',')+'\n';},
-  exportMasterPage(type,{format='csv',limit=500,cursor=null}={}){
+  exportMasterPage(type,{format='csv',limit=500,cursor=null,template=false}={}){
     const query=new URLSearchParams({format,limit:String(limit)});
     if(cursor)query.set('cursor',cursor);
+    if(template)query.set('template','1');
     return BackendApi.get(`/imports/exports/${encodeURIComponent(type)}?${query.toString()}`);
   },
   async previewOriginalFile(file,type,duplicatePolicy='error') {
