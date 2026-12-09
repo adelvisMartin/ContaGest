@@ -169,6 +169,24 @@ test('post-merge real persistence: CRUD, audit, licensing and tenant isolation',
       await expectStatus(base,token,`/products/${sentinel.id}`,404);
       await expectStatus(base,token,`/products/${sentinel.id}`,404,{method:'PUT',body:JSON.stringify({name:'ATTEMPTED CROSS TENANT UPDATE'})});
       await expectStatus(base,token,`/products/${sentinel.id}`,404,{method:'DELETE'});
+      // Exercise product-only BOLA: no foreign client/supplier may short-circuit
+      // before the nested product reference is actually checked.
+      for(const [path,amountKey] of [['/sales','unitPrice'],['/purchases','unitCost']] as const){
+        const number=`QA-XREF-${fixtureId}-${amountKey}`;
+        const common={number,fiscalPeriod:'2099-09',status:'draft'};
+        const foreign=await expectStatus(base,token,path,409,{
+          method:'POST',body:JSON.stringify({...common,lines:[{productId:sentinel.id,
+            description:'QA foreign product only',quantity:'1',taxRate:'0',[amountKey]:'10.00'}]})
+        });
+        assert.equal(foreign.payload?.error?.details?.code||foreign.payload?.details?.code,'CROSS_TENANT_REFERENCE');
+        assert.ok(!JSON.stringify(foreign.payload).includes(sentinel.id),'Foreign product ID leaked');
+        for(const invalid of [{productId:sentinel.id},'not-an-array',true]){
+          await expectStatus(base,token,path,422,{method:'POST',body:JSON.stringify({...common,lines:invalid})});
+        }
+        const where={tenantId:tenant.id,number};
+        const invoices=path==='/sales'?await prisma.salesInvoice.count({where}):await prisma.purchaseInvoice.count({where});
+        assert.equal(invoices,0,'Rejected reference or malformed body created an invoice');
+      }
       const unchanged=await prisma.product.findFirst({where:{id:sentinel.id,tenantId:foreignTenant.id}});
       assert.equal(unchanged?.name,'QA Cross Tenant Sentinel','Cross-tenant sentinel was modified');
     } finally {
