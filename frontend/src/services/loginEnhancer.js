@@ -18,12 +18,12 @@ function clearCaptchaExpiryTimer(){
   if(captchaExpiryTimer){window.clearTimeout(captchaExpiryTimer);captchaExpiryTimer=0;}
 }
 
-function setCaptchaReady(form,ready){
+export function setCaptchaReady(form,ready){
   if(!form)return;
   form.dataset.captchaReady=ready?'true':'false';
   const submit=form.querySelector('#btnLoginSubmit,[type="submit"]');
   const answer=form.querySelector('[name="captchaAnswer"]');
-  if(ready){answer?.removeAttribute('disabled');submit?.removeAttribute('disabled');submit?.setAttribute('aria-disabled','false');}
+  if(ready){answer?.removeAttribute('disabled');const busy=form.dataset.loginSubmitting==='true';submit?.toggleAttribute('disabled',busy);submit?.setAttribute('aria-disabled',String(busy));}
   else{answer?.setAttribute('disabled','disabled');submit?.setAttribute('disabled','disabled');submit?.setAttribute('aria-disabled','true');}
 }
 
@@ -44,7 +44,7 @@ function invalidateCaptcha(form,message='La verificación expiró. Genera un nue
   if(status){status.textContent=message;status.dataset.tone='error';}
 }
 
-function captchaUsable(form){
+export function captchaUsable(form){
   if(!form||form.dataset.captchaReady!=='true')return false;
   const token=String(form.querySelector('[data-captcha-token]')?.value||'');
   const expiresAt=Number(form.dataset.captchaExpiresAt||0);
@@ -52,7 +52,8 @@ function captchaUsable(form){
 }
 
 function applyCaptchaChallenge(event){
-  const form=document.getElementById('loginForm');
+  const form=event?.detail?.form;
+  if(!form?.isConnected||form!==document.getElementById('loginForm'))return;
   const expiresAt=Number(event?.detail?.expiresAt||0);
   if(!form||!Number.isFinite(expiresAt)||expiresAt<=Date.now()){
     if(form)invalidateCaptcha(form);
