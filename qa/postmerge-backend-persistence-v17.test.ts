@@ -177,6 +177,29 @@ test('post-merge real persistence: CRUD, audit, licensing and tenant isolation',
     }
   });
 
+  await t.test('tenant RBAC replaces permission sets atomically and rejects platform grants',async()=>{
+    const role=await prisma.role.create({data:{tenantId:tenant.id,name:'QA-RBAC-'+randomUUID(),system:false}});
+    const path='/rbac/roles/'+encodeURIComponent(role.name)+'/permissions';
+    const readKeys=async()=>(await prisma.rolePermission.findMany({
+      where:{roleId:role.id,role:{tenantId:tenant.id}},include:{permission:true}
+    })).map(row=>row.permission.key).sort();
+    const replace=(permissionKeys:string[])=>({method:'PUT',body:JSON.stringify({permissionKeys})});
+    try{
+      await expectOk(base,token,path,replace(['dashboard.view','reports.view']));
+      assert.deepEqual(await readKeys(),['dashboard.view','reports.view']);
+      await expectStatus(base,token,path,403,replace(['dashboard.view','platform.manage']));
+      assert.deepEqual(await readKeys(),['dashboard.view','reports.view'],'denied grant changed prior permissions');
+      const expectedSets=[['clients.manage','dashboard.view'],['inventory.manage','reports.view']];
+      await Promise.all(expectedSets.map(keys=>expectOk(base,token,path,replace(keys))));
+      const final=await readKeys();
+      assert.ok(expectedSets.some(keys=>JSON.stringify(keys)===JSON.stringify(final)),
+        'concurrent replacement must commit one complete set, never merge both or leave an empty role');
+    }finally{
+      await prisma.rolePermission.deleteMany({where:{roleId:role.id}});
+      await prisma.role.delete({where:{id:role.id,tenantId:tenant.id}});
+    }
+  });
+
   await t.test('cuentas bancarias CRUD persists across refresh',async()=>{
     await assertCrud({base,token,path:'/bank-accounts',create:{bankName:'Banco QA',accountNo:`${RUN}-0001`,currency:'USD'},update:{bankName:'Banco QA Editado'},nonDeletable:true,identity:(row)=>row.accountNo===`${RUN}-0001`});
   });
