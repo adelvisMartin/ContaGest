@@ -120,7 +120,7 @@ test('post-merge financial workflows persist and enforce domain invariants',asyn
     assert.equal(await h.prisma.purchaseInvoice.count({where:{tenantId:h.tenant.id,number:blockedPurchaseNo}}),0,'Closed-period purchase left orphan invoice');
   });
 
-  await t.test('bancos: movement updates balance, reconcile protects deletion, cleanup restores balance',async()=>{
+  await t.test('bancos: movement updates balance, reconciliation protects reversal and reversal restores balance',async()=>{
     // Opening balances are financial movements, never generic CRUD fields.
     const account=await h.ok('/banking/accounts',{method:'POST',body:JSON.stringify({bankName:`${RUN} Banco`,accountNo:`${RUN}-ACCT`,currency:'USD',openingBalance:100})});
     ids.bankAccounts.push(account.id);
@@ -131,9 +131,16 @@ test('post-merge financial workflows persist and enforce domain invariants',asyn
     let storedAccount=await h.prisma.bankAccount.findUnique({where:{id:account.id}});assert.equal(num(storedAccount?.balance),135.5,'Bank balance did not increment');
     const reconciled=await h.ok(`/banking/movements/${movement.id}/reconcile`,{method:'PATCH',body:JSON.stringify({matched:true})});assert.equal(reconciled.reconciled,true);
     await h.status(`/banking/movements/${movement.id}`,409,{method:'DELETE'});
+    const reverseBody=JSON.stringify({reason:'QA bank reversal'});
+    await h.status(`/banking/movements/${movement.id}/reverse`,409,{method:'POST',body:reverseBody});
     await h.ok(`/banking/movements/${movement.id}/reconcile`,{method:'PATCH',body:JSON.stringify({matched:false})});
-    await h.ok(`/banking/movements/${movement.id}`,{method:'DELETE'});ids.bankMovements=ids.bankMovements.filter((id)=>id!==movement.id);
-    storedAccount=await h.prisma.bankAccount.findUnique({where:{id:account.id}});assert.equal(num(storedAccount?.balance),100,'Deleting unreconciled movement did not restore balance');
+    await h.status(`/banking/movements/${movement.id}`,409,{method:'DELETE'});
+    const reversal=await h.ok(`/banking/movements/${movement.id}/reverse`,{method:'POST',body:reverseBody});
+    ids.bankMovements.push(reversal.id);
+    assert.equal(reversal.reversalOfId,movement.id);
+    assert.equal(num(reversal.amount),35.5);
+    assert.ok(await h.prisma.bankMovement.findFirst({where:{id:movement.id,tenantId:h.tenant.id}}),'Original applied movement must remain immutable');
+    storedAccount=await h.prisma.bankAccount.findUnique({where:{id:account.id}});assert.equal(num(storedAccount?.balance),100,'Reversal did not restore balance');
     await h.status(`/bank-accounts/${account.id}`,405,{method:'DELETE'});
     const inactive=await h.ok(`/bank-accounts/${account.id}`,{method:'PUT',body:JSON.stringify({active:false})});
     assert.equal(inactive.active,false,'Protected accounts must be deactivated, not deleted by CRUD');

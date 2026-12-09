@@ -24,10 +24,10 @@ test('rejects invisible or bidirectional text controls without rejecting legitim
  for(const prefix of hidden){
    const name=go(`sku,name\nA1,${prefix}=HYPERLINK(1)`);
    assert.equal(name.validCount,0,JSON.stringify(prefix));
-   assert.deepEqual(name.errors,[{row:2,code:'UNSAFE_TEXT'}]);
+   assert.deepEqual(name.errors,[{row:2,code:'UNSAFE_TEXT',column:'name'}]);
    const description=go(`sku,name,description\nA1,Café Seguro,${prefix}@SUM(1)`);
    assert.equal(description.validCount,0,JSON.stringify(prefix));
-   assert.equal(description.errors[0].code,'UNSAFE_TEXT');
+   assert.deepEqual(description.errors,[{row:2,code:'UNSAFE_TEXT',column:'description'}]);
  }
  const ok=go('sku,name,description\nA1,Café ☕,Diseño 👩‍💻 válido\n');
  assert.equal(ok.validCount,1,'Unicode and emoji ZWJ remain valid');
@@ -37,11 +37,19 @@ test('rejects invisible or bidirectional text controls without rejecting legitim
 test('rejects formula prefixes hidden by ignorable Unicode but keeps emoji joiners',()=>{
  for(const prefix of ['\u200c','\u200d','\ufe0f','\u115f','\u3164','\u2800']){
    const name=go(`sku,name\nA1,${prefix}=HYPERLINK(1)`);
-   assert.deepEqual(name.errors,[{row:2,code:'UNSAFE_TEXT'}],JSON.stringify(prefix));
+   assert.deepEqual(name.errors,[{row:2,code:'UNSAFE_TEXT',column:'name'}],JSON.stringify(prefix));
    const desc=go(`sku,name,description\nA1,Producto,${prefix}+SUM(1)`);
-   assert.deepEqual(desc.errors,[{row:2,code:'UNSAFE_TEXT'}],JSON.stringify(prefix));
+   assert.deepEqual(desc.errors,[{row:2,code:'UNSAFE_TEXT',column:'description'}],JSON.stringify(prefix));
  }
  const ok=go('sku,name,description\nA1,Producto 👩‍💻,Diseño 👩‍💻 válido\n');
  assert.equal(ok.validCount,1);
  assert.equal(ok.errorCount,0);
+});
+
+test('rejects hidden controls before trimming catalog labels, but accepts ordinary spaces',()=>{
+ for(const hidden of ['\ufeff','\u0085','\u2028','\u2029']){
+   assert.deepEqual(go(`sku,name\nA1,${hidden}Producto`).errors,[{row:2,code:'UNSAFE_TEXT',column:'name'}]);
+   assert.deepEqual(go(`sku,name,description\nA1,Producto,Descripción${hidden}`).errors,[{row:2,code:'UNSAFE_TEXT',column:'description'}]);
+ }
+ assert.equal(go('sku,name\nA1, Producto ').rows[0].name,'Producto');
 });
