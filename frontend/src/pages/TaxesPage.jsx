@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Box, FormControlLabel, Paper, Stack, Switch, Typography } from '@mui/material';
 import {
@@ -8,6 +8,7 @@ import { FiscalService, FISCAL_MODULES, FISCAL_DOCUMENT_KINDS } from '../service
 import { buildTaxpayerDraftSubmission } from '../services/taxpayerDraftForm.js';
 
 const currentPeriod=()=>new Date().toISOString().slice(0,7);
+const validFiscalPeriod=(value)=>/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(value);
 const taxLabel=(key,item)=>({iva:'IVA',igtf:'IGTF',islr:'ISLR',retIva:'Retención IVA',retIslr:'Retención ISLR',custom:item.label||'Otro tributo'}[key]||key);
 
 function TaxesWorkspace({state,context}){
@@ -48,6 +49,7 @@ function TaxesWorkspace({state,context}){
   const [compliance,setCompliance]=useState(null);
   const [complianceLoading,setComplianceLoading]=useState(false);
   const [complianceError,setComplianceError]=useState('');
+  const complianceRequest=useRef(0);
   const [profileDraft,setProfileDraft]=useState({
     effectiveFrom:new Date().toISOString().slice(0,10),effectiveTo:'',jurisdiction:'',
     taxpayerCategory:'',activityCodes:'',sourceReference:'',sourceContentSha256:''
@@ -98,21 +100,34 @@ function TaxesWorkspace({state,context}){
   useEffect(()=>{void loadProfiles();},[]);
 
   async function loadCompliancePeriod(period=readinessPeriod){
-    setComplianceLoading(true);setComplianceError('');
+    if(!validFiscalPeriod(period))return;
+    const request=++complianceRequest.current;
+    setCompliance(null);setComplianceLoading(true);setComplianceError('');
     try{
       const report=await FiscalService.complianceReadiness(period);
+      if(request!==complianceRequest.current)return;
+      if(report?.period!==period)throw new Error('La evidencia recibida no corresponde al período solicitado.');
       setCompliance(report);
     }catch(cause){
+      if(request!==complianceRequest.current)return;
       setCompliance(null);
       setComplianceError(cause?.message||'No fue posible consultar la evidencia del período.');
-    }finally{setComplianceLoading(false);}
+    }finally{
+      if(request===complianceRequest.current)setComplianceLoading(false);
+    }
+  }
+  function changeReadinessPeriod(value){
+    if(value.length>7||value===readinessPeriod)return;
+    // Invalidate synchronously before the next render/effect; an older
+    // request cannot replace the selected month's evidence or loading state.
+    complianceRequest.current++;
+    setCompliance(null);setComplianceError('');setComplianceLoading(validFiscalPeriod(value));
+    setReadinessPeriod(value);
   }
   useEffect(()=>{
-    if (/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(readinessPeriod)) {
-      void loadCompliancePeriod(readinessPeriod);
-    } else {
-      setCompliance(null);
-    }
+    if(validFiscalPeriod(readinessPeriod))void loadCompliancePeriod(readinessPeriod);
+    else{setCompliance(null);setComplianceError('');setComplianceLoading(false);}
+    return ()=>{complianceRequest.current++;};
   },[readinessPeriod]);
 
   async function loadRuleEvidence(){
@@ -268,7 +283,9 @@ function TaxesWorkspace({state,context}){
   const columns=[
     {key:'createdAt',label:'Fecha',render:(doc)=>doc.createdAt?new Date(doc.createdAt).toLocaleString('es-VE'):'—'},
     {key:'kind',label:'Tipo'},{key:'number',label:'Número'},{key:'period',label:'Período'},{key:'module',label:'Módulo'},
-    {key:'status',label:'Estado',render:(doc)=><CgStatusChip size="small" label={String(doc.status||'issued').toUpperCase()} tone="success"/>},
+    {key:'status',label:'Estado',render:(doc)=><CgStatusChip size="small"
+      label={doc.status==='external'?'EXTERNO · NO VERIFICADO':doc.status==='issued'?'EMITIDO INTERNAMENTE':String(doc.status||'SIN ESTADO').toUpperCase()}
+      tone="warning"/>},
     {key:'hash',label:'Hash',render:(doc)=><Typography variant="caption" sx={{fontFamily:'monospace'}} title={doc.hash}>{String(doc.hash||'').slice(0,12)}{doc.hash?'…':''}</Typography>}
   ];
   const complianceColumns=[
@@ -521,16 +538,18 @@ function TaxesWorkspace({state,context}){
       </Typography>
       <Stack direction={{xs:'column',sm:'row'}} spacing={1} alignItems={{sm:'center'}} sx={{mt:1}}>
         <CgTextField label="Período fiscal (AAAA-MM)" value={readinessPeriod}
-          inputProps={{pattern:'[0-9]{4}-(0[1-9]|1[0-2])'}}
-          onChange={(event)=>{const value=event.target.value;if(value.length<=7)setReadinessPeriod(value);}}/>
-        <CgButton disabled={complianceLoading||!/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(readinessPeriod)}
+          inputProps={{pattern:'[0-9]{4}-(0[1-9]|1[0-2])',maxLength:7}}
+          error={!validFiscalPeriod(readinessPeriod)}
+          helperText={!validFiscalPeriod(readinessPeriod)?'Introduce un mes válido, por ejemplo 2026-12.':'Período que se consultará en el servidor.'}
+          onChange={(event)=>changeReadinessPeriod(event.target.value)}/>
+        <CgButton disabled={complianceLoading||!validFiscalPeriod(readinessPeriod)}
           onClick={()=>void loadCompliancePeriod()}>{complianceLoading?'Consultando…':'Actualizar evidencia'}</CgButton>
       </Stack>
       {complianceLoading?<CgState severity="info" title="Consultando">Leyendo evidencia interna del período.</CgState>:null}
       {complianceError?<CgState severity="warning" title="Evidencia no disponible">{complianceError}</CgState>:null}
-      {compliance && !complianceLoading?<>
+      {compliance?.period===readinessPeriod && !complianceLoading?<>
         <CgState severity="warning" title="NO APTO PARA DECLARAR O PAGAR">
-          Estado: {compliance.status}. Existen {compliance.blockers?.length||0} bloqueos de procedencia,
+          Período {compliance.period}. Estado: {compliance.status}. Existen {compliance.blockers?.length||0} bloqueos de procedencia,
           presentación o conciliación. No se verificó información ante la autoridad fiscal.
         </CgState>
         <Typography variant="caption" color="text.secondary">
