@@ -2,7 +2,7 @@
 
 DO $$
 BEGIN
-  IF current_database() !~ '_v91$' THEN
+  IF current_database() <> 'contagest_ledger_v91_api_e2e' THEN
     RAISE EXCEPTION 'ledger_v91_tests_require_disposable_database: %', current_database();
   END IF;
 END $$;
