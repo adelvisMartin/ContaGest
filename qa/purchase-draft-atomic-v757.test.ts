@@ -39,6 +39,50 @@ test('#757 draft deletion is atomic, audited and tenant-scoped in disposable Pos
     return purchase;
   }
 
+  await t.test('purchase create audit failure rolls back and retry persists one invoice and one audit', async () => {
+    const number=`${RUN}-CREATE-AUDIT`;
+    const guard='qa757_create_'+randomUUID().replaceAll('-','');
+    assert.match(guard,/^qa757_create_[a-f0-9]{32}$/);
+    assert.match(number,/^QA757-[A-F0-9]{20}-CREATE-AUDIT$/);
+    assert.match(h.tenant.id,/^[a-f0-9-]{36}$/i);
+    const request={
+      method:'POST',headers:{'Idempotency-Key':`${RUN}-create-audit`},
+      body:JSON.stringify({number,fiscalPeriod:'2097-07',status:'draft',
+        lines:[{description:'QA atomic purchase',quantity:'1.000',unitCost:'17.25',taxRate:'0'}]})
+    };
+    try {
+      await h.prisma.$executeRawUnsafe(`
+        CREATE FUNCTION public."${guard}"() RETURNS trigger LANGUAGE plpgsql AS $
+        BEGIN
+          IF NEW."tenantId"='${h.tenant.id}' AND NEW."entity"='PurchaseInvoice'
+            AND NEW."action"='create' AND NEW."after"->>'number'='${number}'
+          THEN RAISE EXCEPTION 'QA757_CREATE_AUDIT_FAILURE';
+          END IF;
+          RETURN NEW;
+        END;
+        $`);
+      await h.prisma.$executeRawUnsafe(`
+        CREATE TRIGGER "${guard}" BEFORE INSERT ON public."AuditLog"
+        FOR EACH ROW EXECUTE FUNCTION public."${guard}"()`);
+      await h.status('/purchases',500,request);
+    } finally {
+      await h.prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS "${guard}" ON public."AuditLog"`);
+      await h.prisma.$executeRawUnsafe(`DROP FUNCTION IF EXISTS public."${guard}"()`);
+      const unexpected=await h.prisma.purchaseInvoice.findMany({where:{tenantId:h.tenant.id,number},select:{id:true}});
+      invoiceIds.push(...unexpected.map(row=>row.id));
+    }
+    assert.equal(await h.prisma.purchaseInvoice.count({where:{tenantId:h.tenant.id,number}}),0);
+    const created=await h.ok('/purchases',request);
+    invoiceIds.push(created.id);
+    const replay=await h.ok('/purchases',request);
+    assert.equal(replay.id,created.id);
+    assert.equal(await h.prisma.purchaseInvoice.count({where:{tenantId:h.tenant.id,number}}),1);
+    const audits=await h.prisma.auditLog.findMany({where:{tenantId:h.tenant.id,entity:'PurchaseInvoice',entityId:created.id,action:'create'}});
+    assert.equal(audits.length,1);
+    assert.equal(audits[0].userId,h.admin.id);
+    assert.equal(await h.prisma.ledgerEntry.count({where:{tenantId:h.tenant.id,source:'purchase',sourceId:created.id}}),0);
+  });
+
   await t.test('success deletes only the draft and persists exactly one actor audit', async () => {
     const purchase = await draft('SUCCESS');
     const result = await h.ok(`/purchases/${purchase.id}`, { method: 'DELETE' }) as { deleted: boolean; id: string };
