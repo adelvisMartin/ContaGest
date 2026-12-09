@@ -153,3 +153,25 @@ test('static Zod fingerprint includes referenced declarations but not unrelated 
   assert.equal(staticLocalZodSchema(source.replace('id:z','id:z'),'missing'),null);
   assert.equal(staticLocalZodSchema(source.replace('id:z','id:z').replace('id:id','id:external()'),'schema'),null);
 });
+
+test('#652 reviewed financial/coercion/POS schema dependencies exclude handler edits without hiding validator changes',()=>{
+  const source=`import { z } from 'zod';
+    import { decimalSchema } from './financial/zod.js';
+    import { normalizePosScanCode } from './pos/pos-scan-code.js';
+    const line=z.object({qty:decimalSchema('quantity',{positive:true}),sku:z.string().refine(sku=>normalizePosScanCode(sku)===sku)});
+    const schema=z.object({lines:z.array(line),date:z.coerce.date().optional()});
+    router.post('/',()=>1);`;
+  const reviewed=(name,specifier)=>({
+    'decimalSchema:./financial/zod.js':'decimal-v1',
+    'normalizePosScanCode:./pos/pos-scan-code.js':'scan-v1'
+  }[name+':'+specifier]||null);
+  const before=staticLocalZodSchema(source,'schema',reviewed);
+  assert.ok(before);
+  assert.equal(staticLocalZodSchema(source.replace('()=>1','()=>2'),'schema',reviewed),before);
+  assert.notEqual(staticLocalZodSchema(source.replace('positive:true','positive:false'),'schema',reviewed),before);
+  assert.notEqual(staticLocalZodSchema(source,'schema',(name,specifier)=>reviewed(name,specifier)+'-changed'),before);
+  assert.equal(staticLocalZodSchema(source,'schema'),null);
+  assert.equal(staticLocalZodSchema(source.replace('normalizePosScanCode(sku)===sku','external(sku)===sku'),'schema',reviewed),null);
+  assert.equal(staticLocalZodSchema(source.replace('./financial/zod.js','./unknown.js'),'schema',reviewed),null);
+  assert.equal(staticLocalZodSchema(source.replace('z.coerce.date()','z.coerce.date(dynamic())'),'schema',reviewed),null);
+});
