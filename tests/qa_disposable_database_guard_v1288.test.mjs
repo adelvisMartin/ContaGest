@@ -68,3 +68,19 @@ test('#1288 guard error never includes connection URL or password', () => {
   assert.match(captured, /QA_EPHEMERAL_DATABASE_REQUIRED/);
   assert.doesNotMatch(captured, /privateuser|sensitive-test-password|db\.example\.test|customer_e2e/);
 });
+
+
+test('#1410 explicit QA database names cannot bypass loopback or alias validation',()=>{
+  const approved=['contagest_ledger_v91_api_e2e'];
+  const config={NODE_ENV:'test',DATABASE_URL:'postgresql://qa:synthetic@127.0.0.1:5432/'+approved[0]};
+  assert.equal(assertQaDisposableDatabaseConfig(config,approved),approved[0]);
+  for(const env of [
+    {...config,DATABASE_URL:'postgresql://qa:synthetic@db.example.test/'+approved[0]},
+    {...config,DATABASE_RUNTIME_URL:'postgresql://qa:synthetic@127.0.0.1:5432/other_e2e'},
+    {...config,NODE_ENV:'production'},
+    {...config,VERCEL:'1'}
+  ])assert.throws(()=>assertQaDisposableDatabaseConfig(env,approved),/QA_EPHEMERAL_DATABASE_REQUIRED/);
+  assert.throws(()=>assertQaDisposableDatabaseConfig(config,['contagest_other_v1_e2e']),/QA_EPHEMERAL_DATABASE_REQUIRED/);
+  assert.throws(()=>assertQaDisposableDatabaseConfig(config,[]),/QA_EPHEMERAL_DATABASE_REQUIRED/);
+  assert.throws(()=>assertQaDisposableDatabaseConfig(config,['production']),/QA_EPHEMERAL_DATABASE_REQUIRED/);
+});
