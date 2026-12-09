@@ -271,3 +271,31 @@ test('#1416 replaced native select stays serializable without invisible focus st
   });
   expect(preserved).toEqual({hasForm:true,hasName:true,notFocused:true,submitted:true});
 });
+
+
+test('#1416 command palette is keyboard-operable, isolates the background and restores its opener',async({page})=>{
+  await seedAccessibilitySession(page);
+  const route=MODULE_VISUAL_CATALOG.find(item=>item.route==='clientes');
+  expect(route).toBeTruthy();
+  await openAccessibilityRoute(page,route,{name:'desktop-light',width:1440,height:900,theme:'light',touch:false});
+  const trigger=page.locator('#btnCommandPalette');
+  const dialog=page.getByRole('dialog',{name:'Buscar en ContaGest'});
+  const input=page.locator('#commandSearchInput');
+  await trigger.focus();
+  await trigger.press('Enter');
+  await expect(dialog).toBeVisible();
+  await expect(input).toBeFocused();
+  await expect(page.locator('#sidebar')).toHaveAttribute('inert','');
+  await expect(page.locator('.hf-app-topbar')).toHaveAttribute('inert','');
+  await input.fill('QA no matching route 987654');
+  const close=dialog.getByRole('button',{name:'Cerrar',exact:true});
+  await page.keyboard.press('Tab');
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(input).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await expect(page.locator('#sidebar')).not.toHaveAttribute('inert','');
+  await expect(page.locator('.hf-app-topbar')).not.toHaveAttribute('inert','');
+});
