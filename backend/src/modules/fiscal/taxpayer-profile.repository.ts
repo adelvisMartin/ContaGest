@@ -72,8 +72,22 @@ export async function getEffectiveTaxpayerProfile(
       AND "effectiveFrom"<=${at}
       AND ("effectiveTo" IS NULL OR "effectiveTo">${at})
   `);
-  try {return resolveActiveTaxpayerProfile(profiles,{tenantId,rif:tenant.rif,at});}
+  let profile: ReturnType<typeof resolveActiveTaxpayerProfile>;
+  try { profile=resolveActiveTaxpayerProfile(profiles,{tenantId,rif:tenant.rif,at}); }
   catch {throw new HttpError(422,'No existe un único perfil tributario ACTIVE y verificable para esta empresa y fecha.',{code:'TAXPAYER_PROFILE_NOT_ACTIVE'});}
+  // Resolve the profile before checking its source: a second invalid active
+  // profile must not disappear from the ambiguity check through a JOIN filter.
+  const sources=await tx.$queryRaw<Array<{id:string}>>(Prisma.sql`
+    SELECT "id" FROM public."FiscalLegalSource"
+    WHERE "tenantId"=${tenantId} AND "id"=${profile.legalSourceId}::uuid
+      AND "status"='REVIEWED' AND "reference"=${profile.sourceReference}
+      AND "contentSha256"=${profile.sourceContentSha256}
+      AND "reviewedBy" IS NOT NULL AND "reviewedBy"<>"createdBy"
+      AND "reviewedAt" IS NOT NULL
+    LIMIT 2
+  `);
+  if(sources.length!==1)throw new HttpError(422,'El perfil tributario no conserva su fuente legal revisada.',{code:'TAXPAYER_PROFILE_SOURCE_MISSING'});
+  return profile;
 }
 
 /** Atomic, logged, per-tenant human review and distinct third-party activation. */
