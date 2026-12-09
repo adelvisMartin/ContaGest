@@ -73,8 +73,27 @@ test('real PostgreSQL/API adversarial suite and local verification integration a
   const qa=read('qa/tenant-isolation-adversarial-v641.test.ts');
   const runner=read('scripts/local-verification-runner-v630.mjs');
   assert.match(qa,/createRealBackendHarness/);
-  assert.match(qa,/signAccessToken/);
-  assert.match(qa,/tenant-b/i);
+  // Positive controls must authenticate real licensed actors in both directions.
+  assert.match(qa,/createTenantActor\(harness,run,'a'\)/);
+  assert.match(qa,/createTenantActor\(harness,run,'b'\)/);
+  assert.match(qa,/const directions=\[\[a,b\],\[b,a\]\] as const/);
+  assert.match(qa,/h\.issueSessionTokenFor\(user,tenant\.id\)/);
+  assert.match(qa,/await acceptCurrentLegalForSyntheticQaActor\(h,token\)/);
+  for(const table of ['CustomerAccount','Subscription','SubscriptionTenant','LicenseKey']){
+    assert.ok(qa.includes('INSERT INTO public."'+table+'"'));
+  }
+  assert.match(qa,/harness\.status\('\/clients',401,\{\},signAccessToken\(own\.user,own\.tenant\.id\)\)/);
+  assert.match(qa,/harness\.ok\(\x60\/clients\/\$\{own\.client\.id\}\x60,\{\},own\.token\)/);
+  assert.match(qa,/harness\.status\('\/clients',422,body\(\{\.\.\.payload,tenantId:foreign\.tenant\.id\}\),own\.token\)/);
+  assert.match(qa,/for\(const kind of \['parent','product'\] as const\)/);
+  assert.match(qa,/error\?\.meta\?\.code==='23503'/);
+  assert.doesNotMatch(qa,/\/fiscal\/declarations/);
+  const harness=read('qa/support/real-backend-harness.ts');
+  assert.match(harness,/fixtureTenantId=tenant\.id/);
+  assert.match(harness,/where:\{id:user\.id,tenantId:fixtureTenantId,status:'active'\}/);
+  assert.match(harness,/fixtureSessionIds\.set\(id,fixtureTenantId\)/);
+  assert.match(harness,/for\(const \[id,fixtureTenantId\] of fixtureSessionIds\)/);
+  assert.match(harness,/"tenantId"=\$\{fixtureTenantId\}/);
   assert.match(qa,/CROSS_TENANT_REFERENCE/);
   assert.match(qa,/404/);
   assert.match(qa,/409/);
