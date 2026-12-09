@@ -18,28 +18,12 @@ function unwrap(payload:any){return payload?.data ?? payload;}
 export async function createRealBackendHarness(options: {
   approvedDatabaseNames?: readonly string[];
 } = {}){
-  if(options.approvedDatabaseNames){
-    assert.ok(options.approvedDatabaseNames.length>0,
-      'The QA isolation allowlist must not be empty');
-    for(const name of options.approvedDatabaseNames){
-      assert.match(name,/^contagest_[a-z0-9_]+_v[0-9]+(?:_e2e)?$/,
-        'Only explicit versioned ContaGest QA databases are eligible');
-    }
-    assert.equal(process.env.NODE_ENV,'test',
-      'High-risk real backend QA must never run in a production environment');
-    const db=await prisma.$queryRaw<Array<{name:string}>>`SELECT current_database() AS name`;
-    assert.ok(options.approvedDatabaseNames.includes(db[0]?.name),
-      `Refusing synthetic QA mutations outside explicitly approved database(s): ${db[0]?.name || '(unknown)'}`);
-  }
-  if(!options.approvedDatabaseNames){
-    // Standard CRUD fixtures must run on an isolated loopback _e2e/_drill/_restore
-    // database. Explicit versioned allowlists above remain authoritative for
-    // specialist disposable suites (for example notification preferences QA).
-    const expectedDatabase=assertQaDisposableDatabaseConfig(process.env);
-    const databases=await prisma.$queryRaw<Array<{name:string}>>`SELECT current_database() AS name`;
-    if(databases[0]?.name!==expectedDatabase){
-      throw new Error('QA_EPHEMERAL_DATABASE_REQUIRED');
-    }
+  // Both normal and explicitly named specialist suites must validate every
+  // configured alias and the actual database before creating any fixture.
+  const expectedDatabase=assertQaDisposableDatabaseConfig(process.env,options.approvedDatabaseNames);
+  const databases=await prisma.$queryRaw<Array<{name:string}>>`SELECT current_database() AS name`;
+  if(databases[0]?.name!==expectedDatabase){
+    throw new Error('QA_EPHEMERAL_DATABASE_REQUIRED');
   }
   const tenant=await prisma.tenant.findUnique({where:{rif:QA_TENANT_RIF}});
   assert.ok(tenant,`QA tenant ${QA_TENANT_RIF} not found`);
