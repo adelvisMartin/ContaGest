@@ -48,3 +48,10 @@ test('issue #561 installs versioned fiscal rules, concurrent sequences and evide
   assert.match(adr, /concurrencia/i);
   assert.match(adr, /cierre/i);
 });
+
+test('fiscal period lock projects a Prisma-supported result without changing the lock key', async () => {
+  const repository=await read('backend/src/modules/fiscal/fiscal.repository.ts');
+  const block=repository.slice(repository.indexOf('export async function lockFiscalPeriodMutation'),repository.indexOf('export type FiscalRuleVersionRow'));
+  assert.match(block,/pg_advisory_xact_lock\(\s*hashtextextended\(\$\{'fiscal-period:'\+tenantId\+':'\+period\}, 910\)\s*\)::text AS "locked"/);
+  assert.doesNotMatch(block,/pg_advisory_unlock/);
+});
