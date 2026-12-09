@@ -106,3 +106,25 @@ test('commercial invoice creation revalidates tenant references in the owning tr
     assert.match(source,/import \{ validateTenantMutationReferences \} from/);
   }
 });
+
+test('#1391 role permission replacement is tenant-scoped, serialized and atomic',()=>{
+  const source=read('backend/src/modules/rbac/rbac.routes.ts');
+  const start=source.indexOf('async function setRolePermissions(');
+  const end=source.indexOf('async function bootstrapTenant(',start);
+  assert.ok(start>=0&&end>start);
+  const block=source.slice(start,end);
+  const order=['assertTenantPermissionKeys(permissionKeys)','await prisma.$transaction(async (tx)',
+    'await tx.$queryRaw','FOR UPDATE','if (!locked.length)','await tx.rolePermission.count',
+    'if (platformPermissions)','await tx.permission.upsert','await tx.rolePermission.deleteMany',
+    'await tx.rolePermission.createMany'];
+  let previous=-1;
+  for(const step of order){
+    const next=block.indexOf(step,previous+1);
+    assert.ok(next>previous,'missing/out-of-order RBAC guard: '+step);
+    previous=next;
+  }
+  assert.match(block,/WHERE "id"=\$\{roleId\} AND "tenantId"=\$\{tenantId\} FOR UPDATE/);
+  assert.doesNotMatch(block,/await prisma\.rolePermission\./);
+  assert.ok(source.includes('setRolePermissions(tenantId(req), role.id, body.permissionKeys)'));
+  assert.ok(source.includes('setRolePermissions(tenantId, role.id, [...blueprint.permissions])'));
+});
