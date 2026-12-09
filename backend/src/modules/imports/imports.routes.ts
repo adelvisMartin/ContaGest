@@ -15,6 +15,7 @@ import { previewProductCsvImport } from '../portability/product-csv-import-previ
 import { parseDelimitedImport } from './delimitedImportParser.mjs';
 import { encodeImportReportCsvCell } from './import-report-csv-cell.js';
 import { MASTER_EXPORT_COLUMNS, projectMasterExportRows } from './master-export-fields.mjs';
+import { buildXlsxWorkbook, XlsxLimitError } from '../exports/xlsx-writer.js';
 
 const router = Router();
 router.use(requireTenant, requirePermission('admin.manage'));
@@ -280,7 +281,8 @@ router.post('/preview-file', express.raw({type:'application/octet-stream',limit:
 
 const exportTypeSchema = z.enum(['clients', 'suppliers', 'inventory', 'accounts']);
 const exportQuerySchema = z.object({
-  format: z.enum(['csv','json']).default('csv'),
+  format: z.enum(['csv','json','xlsx']).default('csv'),
+  template: z.literal('1').optional(),
   limit: z.coerce.number().int().min(1).max(500).default(250),
   cursor: z.string().uuid().optional()
 }).strict();
@@ -291,11 +293,16 @@ router.get('/exports/:type', asyncHandler(async (req,res) => {
   const ctx=context(req);
   if (!ctx.userId) throw new HttpError(401, 'Se requiere un usuario autenticado para exportar datos.');
   const type=exportTypeSchema.parse(req.params.type);
-  const {format,limit,cursor}=exportQuerySchema.parse(req.query);
+  const {format,limit,cursor,template}=exportQuerySchema.parse(req.query);
+  if (template && (format !== 'xlsx' || cursor)) {
+    throw new HttpError(422, 'La plantilla requiere XLSX y no admite paginación.');
+  }
   const where={tenantId:ctx.tenantId,...(cursor?{id:{gt:cursor}}:{})};
   const page=await prisma.$transaction(async (tx) => {
     let records: unknown[];
-    if(type==='clients'){
+    if(template){
+      records=[];
+    }else if(type==='clients'){
       records=await tx.client.findMany({where,orderBy:{id:'asc'},take:limit+1,
         select:{id:true,rif:true,name:true,contact:true,email:true,phone:true,address:true,fiscalType:true}});
     }else if(type==='suppliers'){
@@ -312,18 +319,36 @@ router.get('/exports/:type', asyncHandler(async (req,res) => {
     const selected=records.slice(0,limit) as Array<Record<string,unknown>>;
     const rows=projectMasterExportRows(type,selected);
     const nextCursor=hasMore?String(selected[selected.length-1].id):null;
+    let xlsxBase64: string | undefined;
+    if(format==='xlsx'){
+      try{
+        const bytes=buildXlsxWorkbook({layout:'import',sheets:[{
+          name:type,headers:MASTER_EXPORT_COLUMNS[type],rows
+        }]});
+        // Bounded JSON transport: 2 MiB binary -> < 3 MiB base64, below
+        // the deployment response budget even with the response envelope.
+        if(bytes.byteLength>2*1024*1024)throw new XlsxLimitError('Master XLSX exceeds transport budget');
+        xlsxBase64=Buffer.from(bytes).toString('base64');
+      }catch(error){
+        if(error instanceof XlsxLimitError)throw new HttpError(413,
+          'No se puede generar un Excel de intercambio con estos datos. Reduce el tamaño del lote o usa JSON.',
+          {code:error.code});
+        throw error;
+      }
+    }
     await writeAudit({tenantId:ctx.tenantId,userId:ctx.userId,action:'master.export',
-      entity:'MasterData',after:{type,format,limit,cursor:cursor||null,rows:rows.length,hasMore},
+      entity:'MasterData',after:{type,format,limit,cursor:cursor||null,rows:rows.length,hasMore,template:!!template},
       ipAddress:ctx.ip,userAgent:ctx.userAgent},tx);
-    return {rows,nextCursor,hasMore};
+    return {rows,nextCursor,hasMore,xlsxBase64};
   });
   const headers=MASTER_EXPORT_COLUMNS[type];
   const csv=format==='csv'?[headers.join(','),...page.rows.map((row) =>
     headers.map((key:string)=>encodeImportReportCsvCell(row[key])).join(',')
   )].join('\n'):undefined;
+  res.setHeader('Cache-Control','private, no-store');
   ok(res,{
-    type,format,filename:`contagest-${type}-${new Date().toISOString().slice(0,10)}.${format}`,
-    records:format==='json'?page.rows:undefined,csv,
+    type,format,filename:`${template?'plantilla':'contagest'}-${type}-${new Date().toISOString().slice(0,10)}.${format}`,
+    records:format==='json'?page.rows:undefined,csv,xlsxBase64:page.xlsxBase64,
     count:page.rows.length,nextCursor:page.nextCursor,hasMore:page.hasMore
   });
 }));
