@@ -89,3 +89,20 @@ test('matrix validator rejects missing direction, API or persistence coverage',(
   const noPersistence=structuredClone(matrix);noPersistence.contexts[0].surfaces[0].layers=['api','service'];
   assert.throws(()=>validateTenantIsolationMatrix(noPersistence),/TENANT_MATRIX_PERSISTENCE_LAYER/);
 });
+
+test('commercial invoice creation revalidates tenant references in the owning transaction',()=>{
+  for(const [module,delegate] of [['sales','salesInvoice'],['purchases','purchaseInvoice']]){
+    const source=read('backend/src/modules/'+module+'/'+module+'.routes.ts');
+    const start=source.indexOf("router.post('/',");
+    const end=source.indexOf("router.patch('/:id/cancel'",start);
+    assert.ok(start>=0&&end>start,module+' create boundary');
+    const create=source.slice(start,end);
+    const tx=create.indexOf('}, async (tx) => {');
+    const guard=create.indexOf("await validateTenantMutationReferences(tx, ctx.tenantId, '/"+module+"', req.body);");
+    const write=create.indexOf('await tx.'+delegate+'.create(');
+    const finish=create.indexOf('\n  });',write);
+    assert.ok(tx>=0&&guard>tx&&write>guard&&finish>write,
+      module+' must validate references on the same transaction before inserting invoice or lines');
+    assert.match(source,/import \{ validateTenantMutationReferences \} from/);
+  }
+});
