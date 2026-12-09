@@ -21,6 +21,8 @@ function TaxesWorkspace({state,context}){
   const [loading,setLoading]=useState(true);
   const fiscalRequest=useRef(0);
   const [saving,setSaving]=useState(false);
+  const documentSubmitting=useRef(false);
+  const [documentError,setDocumentError]=useState('');
   const [error,setError]=useState('');
   const [profiles,setProfiles]=useState([]);
   const [legalSources,setLegalSources]=useState([]);
@@ -278,18 +280,39 @@ function TaxesWorkspace({state,context}){
   async function submitDocument(event){
     event.preventDefault();
     if(saving||loading||!governance.capabilities?.manageDocuments)return;
-    if(!validFiscalPeriod(form.period))return notify('Introduce un período fiscal válido.','error');
-    setSaving(true);
+    if(documentSubmitting.current)return;
+    setDocumentError('');
+    const number=form.number.trim();
+    if(!validFiscalPeriod(form.period)||!number){
+      setDocumentError('Introduce un número y un período fiscal válidos.');
+      return;
+    }
+    let payload={};
     try{
-      let payload={};
       if(String(form.payloadJson||'').trim())payload=JSON.parse(form.payloadJson);
       if(!payload||Array.isArray(payload)||typeof payload!=='object')throw new Error('El payload debe ser un objeto JSON.');
-      await FiscalService.createDocument({kind:form.kind,number:form.number,period:form.period,module:form.module,payload});
-      notify('Documento fiscal registrado y auditado.','success');
-      setForm({kind:'supporting_document',number:'',period:currentPeriod(),module:FISCAL_MODULES[0]?.value||'fiscal',payloadJson:'{}'});
+    }catch{
+      setDocumentError('El contenido opcional debe ser un objeto JSON válido, por ejemplo {}.');
+      return;
+    }
+    documentSubmitting.current=true;
+    setSaving(true);
+    try{
+      const command={kind:form.kind,number,period:form.period,module:'fiscal',payload};
+      const record=await FiscalService.createDocument(command);
+      if(!record?.id||record.status!=='external'||record.legalProvenance!=='UNVERIFIED_EXTERNAL'||
+        record.number!==command.number||record.period!==command.period||record.kind!==command.kind){
+        throw new Error('La respuesta no confirma el registro externo solicitado.');
+      }
+      notify('Soporte externo registrado y auditado. No es un documento fiscal certificado.','success');
+      setForm({kind:'supporting_document',number:'',period:currentPeriod(),module:'fiscal',payloadJson:'{}'});
       await loadFiscal();
-    }catch(cause){notify(`No se registró el documento: ${cause?.message||'Error'}`,'error');}
-    finally{setSaving(false);}
+    }catch(cause){
+      setDocumentError(`No se confirmó el registro: ${cause?.message||'Error'}. Consulta los documentos antes de intentar nuevamente.`);
+    }finally{
+      documentSubmitting.current=false;
+      setSaving(false);
+    }
   }
 
   const columns=[
@@ -587,16 +610,18 @@ function TaxesWorkspace({state,context}){
         {loading?<CgState severity="info" title="Verificando permisos">Consultando la autorización vigente.</CgState>
         :error?<CgState severity="warning" title="Registro no disponible">Vuelve a consultar la información fiscal antes de registrar un documento.</CgState>
         :governance.capabilities?.manageDocuments?
-          <Box component="form" onSubmit={submitDocument}>
+          <Box component="form" onSubmit={submitDocument} aria-busy={saving}>
+            {documentError?<CgState severity="error" title="Registro externo no confirmado">{documentError}</CgState>:null}
             <Box sx={{display:'grid',gridTemplateColumns:{xs:'1fr',sm:'repeat(2,minmax(0,1fr))',lg:'repeat(4,minmax(0,1fr))'},gap:1}}>
-              <CgSelect label="Tipo documento externo" value={form.kind} onChange={(e)=>setForm({...form,kind:e.target.value})} options={FISCAL_DOCUMENT_KINDS.filter(x=>['supporting_document','other'].includes(x.value))}/>
-              <CgTextField label="Número" required value={form.number} onChange={(e)=>setForm({...form,number:e.target.value})}/>
-              <CgTextField label="Período" required inputProps={{pattern:'[0-9]{4}-(0[1-9]|1[0-2])',maxLength:7}}
+              <CgSelect label="Tipo documento externo" disabled={saving} value={form.kind} onChange={(e)=>setForm({...form,kind:e.target.value})} options={FISCAL_DOCUMENT_KINDS.filter(x=>['supporting_document','other'].includes(x.value))}/>
+              <CgTextField label="Número" required disabled={saving} value={form.number} onChange={(e)=>setForm({...form,number:e.target.value})}/>
+              <CgTextField label="Período" required disabled={saving} inputProps={{pattern:'[0-9]{4}-(0[1-9]|1[0-2])',maxLength:7}}
                 error={!validFiscalPeriod(form.period)} helperText="AAAA-MM" value={form.period} onChange={(e)=>setForm({...form,period:e.target.value})}/>
-              <CgSelect label="Registro externo (no comprobante SENIAT)" value="fiscal" onChange={()=>{}} options={FISCAL_MODULES.filter(x=>x.value==='fiscal')}/>
+              <CgTextField label="Ámbito del registro" value="Fiscal general" InputProps={{readOnly:true}}
+                helperText="Soporte externo; no comprobante SENIAT."/>
             </Box>
-            <CgTextField sx={{mt:1}} fullWidth label="Payload JSON opcional" multiline minRows={2} value={form.payloadJson} onChange={(e)=>setForm({...form,payloadJson:e.target.value})}/>
-            <CgButton type="submit" disabled={saving||!validFiscalPeriod(form.period)} sx={{mt:1}}>{saving?'Registrando…':'Registrar documento fiscal'}</CgButton>
+            <CgTextField sx={{mt:1}} fullWidth label="Datos adicionales (JSON opcional)" disabled={saving} multiline minRows={2} value={form.payloadJson} onChange={(e)=>setForm({...form,payloadJson:e.target.value})}/>
+            <CgButton type="submit" disabled={saving||!validFiscalPeriod(form.period)||!form.number.trim()} sx={{mt:1}}>{saving?'Registrando…':'Registrar soporte externo'}</CgButton>
           </Box>
           :<CgState severity={governance.denied?'error':'info'} title={governance.denied?'PERMISSION DENIED':'SOLO LECTURA'}>El servidor no habilitó <code>fiscal.manage_documents</code> para esta sesión.</CgState>}
       </Box>
