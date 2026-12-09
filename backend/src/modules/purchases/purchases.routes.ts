@@ -182,14 +182,21 @@ router.post('/', validateBody(purchaseSchema), asyncHandler(async (req, res) => 
       });
       ledgerEntryId = ledgerEntry.id;
     }
-    return { data: { ...purchase, ledgerEntryId }, resourceType: 'PurchaseInvoice', resourceId: purchase.id };
+    const data = { ...purchase, ledgerEntryId };
+    // Creation (including a draft) and its business audit are one mutation.
+    // Keep the existing audit shape and action, but fail closed on audit error.
+    await writeAudit({
+      tenantId: ctx.tenantId, userId: ctx.userId, action: 'create',
+      entity: 'PurchaseInvoice', entityId: purchase.id,
+      after: JSON.parse(JSON.stringify(data)),
+      ipAddress: ctx.ip, userAgent: ctx.userAgent
+    }, tx);
+    return { data, resourceType: 'PurchaseInvoice', resourceId: purchase.id };
   });
 
   res.setHeader('Idempotency-Replayed', execution.replayed ? 'true' : 'false');
   if (execution.replayed) {
     await writeAudit({ tenantId: ctx.tenantId, userId: ctx.userId, action: 'idempotency.replay', entity: 'PurchaseInvoice', entityId: (execution.data as any).id, after: { scope: 'purchases.create', recordId: execution.recordId, originalRequestId: execution.originalRequestId, requestId: requestId(req) }, ipAddress: ctx.ip, userAgent: ctx.userAgent });
-  } else {
-    await writeAudit({ tenantId: ctx.tenantId, userId: ctx.userId, action: 'create', entity: 'PurchaseInvoice', entityId: (execution.data as any).id, after: execution.data, ipAddress: ctx.ip, userAgent: ctx.userAgent });
   }
   ok(res, execution.data, execution.responseCode);
 }));
