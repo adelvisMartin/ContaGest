@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { buildCompliancePeriodReadiness } from '../backend/src/modules/fiscal/fiscal-compliance-readiness.ts';
 
 const original = Object.freeze({
@@ -59,4 +60,17 @@ test('#783 reject unbounded inputs and malformed calendar periods', () => {
   fail(() => buildCompliancePeriodReadiness({ ...original, fiscalDocumentCount: -1 }));
   fail(() => buildCompliancePeriodReadiness({ ...original, declarations: Array.from({ length: 201 }, (_, i) => ({...original.declarations[0], id:String(i) })) }));
   fail(() => buildCompliancePeriodReadiness({ ...original, closings: [{ module: 'iva', status: 'closed' }, { module: 'iva', status: 'open' }] }));
+});
+
+test('#1416 fiscal diagnostic never displays an obsolete period or presents an external document as certified',()=>{
+  const page=readFileSync(new URL('../frontend/src/pages/TaxesPage.jsx',import.meta.url),'utf8');
+  assert.match(page,/const request=\+\+complianceRequest\.current/);
+  assert.match(page,/if\(request!==complianceRequest\.current\)return/);
+  assert.match(page,/if\(request===complianceRequest\.current\)setComplianceLoading\(false\)/);
+  assert.match(page,/if\(report\?\.period!==period\)throw/);
+  assert.match(page,/compliance\?\.period===readinessPeriod && !complianceLoading/);
+  assert.match(page,/return \(\)=>\{complianceRequest\.current\+\+;\}/);
+  assert.match(page,/EXTERNO · NO VERIFICADO/);
+  assert.match(page,/EMITIDO INTERNAMENTE/);
+  assert.match(page,/helperText=\{!validFiscalPeriod\(readinessPeriod\)/);
 });
