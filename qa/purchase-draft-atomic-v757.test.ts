@@ -170,7 +170,15 @@ test('#757 draft deletion is atomic, audited and tenant-scoped in disposable Pos
         }), 0, 'A rejected draft must not post to the ledger');
       }
     } finally {
-      await h.prisma.tenant.delete({ where: { id: foreign.id } });
+      // #856 product creation provisions a price catalog. Clean only this
+      // disposable tenant's generated rows before removing the fixture.
+      await h.prisma.$transaction(async tx=>{
+        await tx.$executeRaw`DELETE FROM public."PriceEntry" WHERE "tenantId"=${foreign.id}`;
+        await tx.$executeRaw`DELETE FROM public."PriceBook" WHERE "tenantId"=${foreign.id}`;
+        await tx.product.deleteMany({where:{tenantId:foreign.id}});
+        await tx.supplier.deleteMany({where:{tenantId:foreign.id}});
+        await tx.tenant.delete({where:{id:foreign.id}});
+      });
     }
   });
 
