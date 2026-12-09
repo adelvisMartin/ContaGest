@@ -157,10 +157,11 @@ export function decodeMasterXlsxPage(page,type){
     page.count<0||page.count>500||typeof page.hasMore!=='boolean'||
     (page.hasMore?typeof page.nextCursor!=='string'||!page.count:page.nextCursor!==null)||
     typeof encoded!=='string'||encoded.length>Math.ceil(2*1024*1024/3)*4||
-    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)){
+    encoded.length%4!==0||!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)){
     throw new Error('El servidor devolvió un archivo XLSX inválido.');
   }
   const decoded=atob(encoded);
+  if(btoa(decoded)!==encoded)throw new Error('La codificación XLSX no es canónica.');
   const bytes=Uint8Array.from(decoded,char=>char.charCodeAt(0));
   if(bytes.length<4||bytes.length>2*1024*1024||
     bytes[0]!==0x50||bytes[1]!==0x4b||bytes[2]!==0x03||bytes[3]!==0x04){
