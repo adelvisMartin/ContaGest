@@ -120,7 +120,13 @@ function inferRoute({method,fullPath,callText,inherited,source,resolveSchema}) {
 }
 function scanRouteCalls(source,file,basePath,resolveSchema,routerNames='router|app') {
   const routes=[]; const re=new RegExp(`\\b(?:${routerNames})\\.(get|post|put|patch|delete|options|head)\\s*\\(\\s*(['\"])([^'\"]+)\\2`,'g');
-  for(const match of source.matchAll(re)){const open=source.indexOf('(',match.index);routes.push(inferRoute({method:match[1],fullPath:normalizeApiPath(basePath,match[3]),callText:balancedCall(source,open),inherited:inheritedGuards(source,match.index),source:file,resolveSchema}));} return routes;
+  for(const match of source.matchAll(re)){const open=source.indexOf('(',match.index);const callText=balancedCall(source,open);
+    // Express can register body-parser middleware with app.post without an
+    // endpoint handler. Keep the security middleware in runtime, but do not
+    // project this exact parser-only registration as a duplicate operation.
+    if(file==='backend/src/app.ts'&&match[1]==='post'&&match[3]==='/api/v1/media/upload'&&
+      /^\s*['"]\/api\/v1\/media\/upload['"]\s*,\s*csrfProtection\s*,\s*express\.json\(\s*\{\s*limit\s*:\s*['"]5mb['"]\s*\}\s*\)\s*$/.test(callText))continue;
+    routes.push(inferRoute({method:match[1],fullPath:normalizeApiPath(basePath,match[3]),callText,inherited:inheritedGuards(source,match.index),source:file,resolveSchema}));} return routes;
 }
 function parseMounts(source,file,basePath,reader){const imports=importMap(source,file,reader);const mounts=[];for(const match of source.matchAll(/\b(?:app|router)\.use\s*\(\s*(['"])(\/[^'"]*)\1/g)){const args=balancedCall(source,source.indexOf('(',match.index));for(const[name,target]of imports)if(new RegExp(`\\b${name}\\b`).test(args))mounts.push({file:target,base:normalizeApiPath(basePath,match[2])});}return mounts;}
 function scanManifest(reader,resolveSchema,basePath='/api/v1') {
