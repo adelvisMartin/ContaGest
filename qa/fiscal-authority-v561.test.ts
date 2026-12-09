@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createRealBackendHarness } from './support/real-backend-harness.ts';
 import { listFiscalRuleVersions } from '../backend/src/modules/fiscal/fiscal.repository.ts';
+import { getEffectiveTaxpayerProfile } from '../backend/src/modules/fiscal/taxpayer-profile.repository.ts';
 
 const RUN = `QA561-${Date.now().toString(36).toUpperCase()}`;
 const PERIOD = '2099-06';
@@ -164,6 +165,21 @@ test('issue #561 keeps fiscal rules historical and numbering unique under concur
     method:'POST',body:JSON.stringify({reason:'Third actor activates reviewed profile for QA.'})
   },activatorToken);
   assert.equal(approvedProfile.status,'ACTIVE');
+  // Read through the actual repository on the disposable PostgreSQL connection.
+  // A verified profile must retain source identity, not leak the internal flag.
+  const resolvedProfile=await h.prisma.$transaction(tx=>getEffectiveTaxpayerProfile(
+    tx,h.tenant.id,new Date('2099-06-15T12:00:00.000Z')
+  ));
+  assert.equal(resolvedProfile.id,profile.id);
+  assert.equal(resolvedProfile.legalSourceId,ruleV1.sourceId);
+  assert.equal(resolvedProfile.sourceContentSha256,ruleV1.legalSourceSha256);
+  assert.equal(Object.hasOwn(resolvedProfile,'sourceVerified'),false);
+  await assert.rejects(
+    h.prisma.$transaction(tx=>getEffectiveTaxpayerProfile(
+      tx,h.tenant.id,new Date('2099-07-01T00:00:00.000Z')
+    )),
+    /No existe un único perfil tributario ACTIVE/
+  );
   const taxDocument=await h.ok('/fiscal/documents/issue',{
     method:'POST',headers:{'Idempotency-Key':`${RUN}-profile-issue`},
     body:JSON.stringify({kind:'invoice',period:PERIOD,module:'iva',
