@@ -80,6 +80,7 @@ const required59=[
   'tests/competitive_benchmark_v764.test.mjs',
   'tests/competitive_benchmark_url_safety_v764.test.mjs',
   'tests/accounting_draft_audit_atomicity_v637.test.mjs',
+  'tests/accounting_report_filters_v1416.test.mjs',
 ];
 const tests=[...new Set([...regressionPaths,...required59])];
 
