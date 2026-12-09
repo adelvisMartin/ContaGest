@@ -77,8 +77,29 @@ type FxBankAccountMapRow = {
 };
 
 export async function getFxPolicy(tenantId: string, db: FxDb = prisma): Promise<FxPolicyRow> {
-  const rows = await db.$queryRaw<FxPolicyRow[]>(Prisma.sql`SELECT * FROM "FinancialFxPolicy" WHERE "tenantId" = ${tenantId} LIMIT 1`);
-  return rows[0] || upsertFxPolicy({ tenantId, functionalCurrency: 'VES', updatedBy: null }, db);
+  const selectPolicy = () => db.$queryRaw<FxPolicyRow[]>(Prisma.sql`
+    SELECT * FROM "FinancialFxPolicy" WHERE "tenantId" = ${tenantId} LIMIT 1
+  `);
+  const rows = await selectPolicy();
+  if (rows[0]) return rows[0];
+
+  // The first read may race with an explicit currency configuration. A
+  // default is insert-only; it must never overwrite the winning policy.
+  const inserted = await db.$queryRaw<FxPolicyRow[]>(Prisma.sql`
+    INSERT INTO "FinancialFxPolicy"
+      ("tenantId","policyVersion","functionalCurrency","roundingMode","moneyScale","exchangeRateScale","updatedBy","updatedAt")
+    VALUES (${tenantId},${FX_POLICY_VERSION},'VES',${FX_ROUNDING_MODE},2,4,NULL,NOW())
+    ON CONFLICT ("tenantId") DO NOTHING
+    RETURNING *
+  `);
+  if (inserted[0]) return inserted[0];
+
+  // A separate statement under READ COMMITTED can see the committed winner.
+  const winner = (await selectPolicy())[0];
+  if (!winner) throw new HttpError(409, 'No se pudo resolver la política cambiaria concurrente; vuelve a consultar.', {
+    code: 'FX_POLICY_INITIALIZATION_CONFLICT'
+  });
+  return winner;
 }
 
 export async function upsertFxPolicy(input: { tenantId: string; functionalCurrency: string; updatedBy?: string | null }, db: FxDb = prisma): Promise<FxPolicyRow> {
