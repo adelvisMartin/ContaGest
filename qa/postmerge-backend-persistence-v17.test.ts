@@ -172,8 +172,15 @@ test('post-merge real persistence: CRUD, audit, licensing and tenant isolation',
       const unchanged=await prisma.product.findFirst({where:{id:sentinel.id,tenantId:foreignTenant.id}});
       assert.equal(unchanged?.name,'QA Cross Tenant Sentinel','Cross-tenant sentinel was modified');
     } finally {
-      await prisma.product.deleteMany({where:{tenantId:foreignTenant.id}});
-      await prisma.tenant.delete({where:{id:foreignTenant.id}});
+      // Product insertion creates a legacy price entry/book through #856's
+      // trigger. Remove only this isolated fixture's generated catalog, in
+      // dependency order, without disabling FK or immutability guards.
+      await prisma.$transaction(async(tx)=>{
+        await tx.$executeRaw`DELETE FROM public."PriceEntry" WHERE "tenantId"=${foreignTenant.id}`;
+        await tx.$executeRaw`DELETE FROM public."PriceBook" WHERE "tenantId"=${foreignTenant.id}`;
+        await tx.product.deleteMany({where:{tenantId:foreignTenant.id}});
+        await tx.tenant.delete({where:{id:foreignTenant.id}});
+      });
     }
   });
 
