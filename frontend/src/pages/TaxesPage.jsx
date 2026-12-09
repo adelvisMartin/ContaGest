@@ -14,9 +14,12 @@ const taxLabel=(key,item)=>({iva:'IVA',igtf:'IGTF',islr:'ISLR',retIva:'Retenció
 function TaxesWorkspace({state,context}){
   const Store=context.Store,Toast=context.Toast;
   const [taxes,setTaxes]=useState(()=>structuredClone(state.quote?.taxes||{}));
-  const [governance,setGovernance]=useState(state.fiscalGovernance||{capabilities:{}});
-  const [documents,setDocuments]=useState(Array.isArray(state.fiscalDocuments)?state.fiscalDocuments:[]);
-  const [loading,setLoading]=useState(!state.fiscalGovernance?.loaded||state.fiscalDocuments===undefined);
+  // Fiscal permissions and documents are live server state, not an offline
+  // authority. Keep them in this workspace to avoid Store emission/remount.
+  const [governance,setGovernance]=useState({capabilities:{}});
+  const [documents,setDocuments]=useState([]);
+  const [loading,setLoading]=useState(true);
+  const fiscalRequest=useRef(0);
   const [saving,setSaving]=useState(false);
   const [error,setError]=useState('');
   const [profiles,setProfiles]=useState([]);
@@ -65,27 +68,33 @@ function TaxesWorkspace({state,context}){
     notify('Tributos actualizados.','success');
   }
 
-  async function loadFiscal({silent=true}={}){
-    setLoading(true);setError('');
+  async function loadFiscal(){
+    const request=++fiscalRequest.current;
+    setLoading(true);setError('');setGovernance({capabilities:{}});setDocuments([]);
     try{
       const status=await FiscalService.periods();
+      if(request!==fiscalRequest.current)return;
       const docs=await FiscalService.documents();
-      const next={...status,denied:false,loaded:true};
-      setGovernance(next);setDocuments(docs||[]);
-      Store.set({fiscalGovernance:next,fiscalDocuments:docs||[]});
-    }catch(error){
-      if(error.status===403){
-        const denied={periods:[],capabilities:{},denied:true,loaded:true};
-        setGovernance(denied);setDocuments([]);
-        Store.set({fiscalGovernance:denied,fiscalDocuments:[]});
+      if(request!==fiscalRequest.current)return;
+      if(!status||!status.capabilities||typeof status.capabilities!=='object'||Array.isArray(status.capabilities)||!Array.isArray(docs))
+        throw new Error('La respuesta fiscal no tiene la estructura esperada.');
+      setGovernance({...status,denied:false,loaded:true});setDocuments(docs);
+    }catch(cause){
+      if(request!==fiscalRequest.current)return;
+      if(cause?.status===403){
+        setGovernance({periods:[],capabilities:{},denied:true,loaded:true});
         return;
       }
-      const message=error?.message||'No se cargaron documentos fiscales.';
-      setError(message);notify(message,'error');
-    }finally{setLoading(false);}
+      setError(cause?.message||'No se cargaron documentos fiscales.');
+    }finally{
+      if(request===fiscalRequest.current)setLoading(false);
+    }
   }
 
-  useEffect(()=>{void loadFiscal({silent:true});},[]);
+  useEffect(()=>{
+    void loadFiscal();
+    return ()=>{fiscalRequest.current++;};
+  },[]);
 
   async function loadProfiles(){
     setProfilesLoading(true);setProfilesError('');
@@ -267,7 +276,10 @@ function TaxesWorkspace({state,context}){
   }
 
   async function submitDocument(event){
-    event.preventDefault();setSaving(true);
+    event.preventDefault();
+    if(saving||loading||!governance.capabilities?.manageDocuments)return;
+    if(!validFiscalPeriod(form.period))return notify('Introduce un período fiscal válido.','error');
+    setSaving(true);
     try{
       let payload={};
       if(String(form.payloadJson||'').trim())payload=JSON.parse(form.payloadJson);
@@ -275,7 +287,7 @@ function TaxesWorkspace({state,context}){
       await FiscalService.createDocument({kind:form.kind,number:form.number,period:form.period,module:form.module,payload});
       notify('Documento fiscal registrado y auditado.','success');
       setForm({kind:'supporting_document',number:'',period:currentPeriod(),module:FISCAL_MODULES[0]?.value||'fiscal',payloadJson:'{}'});
-      await loadFiscal({silent:true});
+      await loadFiscal();
     }catch(cause){notify(`No se registró el documento: ${cause?.message||'Error'}`,'error');}
     finally{setSaving(false);}
   }
@@ -339,8 +351,13 @@ function TaxesWorkspace({state,context}){
 
   return <Stack gap={1.5}>
     <CgPageHeader eyebrow="Tributos" title="Configuración tributaria y documentos fiscales" description="Alícuotas operativas separadas del registro fiscal tenant-scoped y auditable." actions={<CgButton onClick={saveTaxes}>Guardar</CgButton>}/>
-    {error?<CgState severity="warning" title="Carga fiscal incompleta">{error}</CgState>:null}
-    {loading?<CgState severity="info" title="Actualizando">Cargando documentos fiscales.</CgState>:null}
+    <Box aria-busy={loading}>
+      {error?<Stack spacing={1}>
+        <CgState severity="warning" title="Carga fiscal incompleta">{error}</CgState>
+        <CgButton variant="outlined" onClick={()=>void loadFiscal()}>Reintentar consulta fiscal</CgButton>
+      </Stack>:null}
+      {loading?<CgState severity="info" title="Actualizando">Cargando documentos fiscales.</CgState>:null}
+    </Box>
 
     <Paper variant="outlined" sx={{p:1.5}}>
       <Typography variant="h6">Perfil tributario · Versiones y revisión</Typography>
@@ -567,23 +584,28 @@ function TaxesWorkspace({state,context}){
       <Typography variant="h6">Documentos fiscales</Typography>
       <Typography variant="caption" color="text.secondary">El registro manual admite únicamente soportes externos, sin emitir facturas ni comprobantes tributarios. Para documentos regulados se requiere el flujo de reglas y perfil ACTIVE; no constituye certificación SENIAT.</Typography>
       <Box mt={1.2}>
-        {governance.capabilities?.manageDocuments?
+        {loading?<CgState severity="info" title="Verificando permisos">Consultando la autorización vigente.</CgState>
+        :error?<CgState severity="warning" title="Registro no disponible">Vuelve a consultar la información fiscal antes de registrar un documento.</CgState>
+        :governance.capabilities?.manageDocuments?
           <Box component="form" onSubmit={submitDocument}>
             <Box sx={{display:'grid',gridTemplateColumns:{xs:'1fr',sm:'repeat(2,minmax(0,1fr))',lg:'repeat(4,minmax(0,1fr))'},gap:1}}>
               <CgSelect label="Tipo documento externo" value={form.kind} onChange={(e)=>setForm({...form,kind:e.target.value})} options={FISCAL_DOCUMENT_KINDS.filter(x=>['supporting_document','other'].includes(x.value))}/>
               <CgTextField label="Número" required value={form.number} onChange={(e)=>setForm({...form,number:e.target.value})}/>
-              <CgTextField label="Período" required inputProps={{pattern:'\\d{4}-\\d{2}'}} value={form.period} onChange={(e)=>setForm({...form,period:e.target.value})}/>
+              <CgTextField label="Período" required inputProps={{pattern:'[0-9]{4}-(0[1-9]|1[0-2])',maxLength:7}}
+                error={!validFiscalPeriod(form.period)} helperText="AAAA-MM" value={form.period} onChange={(e)=>setForm({...form,period:e.target.value})}/>
               <CgSelect label="Registro externo (no comprobante SENIAT)" value="fiscal" onChange={()=>{}} options={FISCAL_MODULES.filter(x=>x.value==='fiscal')}/>
             </Box>
             <CgTextField sx={{mt:1}} fullWidth label="Payload JSON opcional" multiline minRows={2} value={form.payloadJson} onChange={(e)=>setForm({...form,payloadJson:e.target.value})}/>
-            <CgButton type="submit" disabled={saving} sx={{mt:1}}>{saving?'Registrando…':'Registrar documento fiscal'}</CgButton>
+            <CgButton type="submit" disabled={saving||!validFiscalPeriod(form.period)} sx={{mt:1}}>{saving?'Registrando…':'Registrar documento fiscal'}</CgButton>
           </Box>
           :<CgState severity={governance.denied?'error':'info'} title={governance.denied?'PERMISSION DENIED':'SOLO LECTURA'}>El servidor no habilitó <code>fiscal.manage_documents</code> para esta sesión.</CgState>}
       </Box>
     </Paper>
 
-    <Box sx={{maxWidth:'100%',overflowX:'auto'}}>
-      <CgDataTable columns={columns} rows={documents} empty="Sin documentos fiscales registrados"/>
+    <Box sx={{maxWidth:'100%',overflowX:'auto'}} aria-busy={loading}>
+      {!loading&&!error&&!governance.denied&&governance.loaded?
+        <CgDataTable columns={columns} rows={documents} empty="Sin documentos fiscales registrados"/>
+        :null}
     </Box>
   </Stack>;
 }
