@@ -61,7 +61,7 @@ test('all canonical fiscal advisory lock results are Prisma-compatible',async()=
   const repository=await read('backend/src/modules/fiscal/fiscal.repository.ts');
   const locks=repository.split('SELECT pg_advisory_xact_lock(').slice(1);
   assert.equal(locks.length,3);
-  for(const lock of locks)assert.match(lock.split('`')[0],/\)::text AS "locked"/);
+  for(const lock of locks)assert.match(lock,/^[\s\S]*?\)::text AS "locked"\s*`/);
   assert.match(repository,/hashtextextended\(\$\{\x60\$\{input\.tenantId\}:\$\{input\.ruleKey\}\x60\}, 561\)/);
   assert.match(repository,/hashtextextended\(\$\{input\.tenantId \+ ':' \+ rule\.ruleKey\},561\)/);
 });
