@@ -46,12 +46,17 @@ test('40/51 exposes canonical frontend service methods',()=>{
   for(const token of ['workoutSessions','startWorkoutSession','recordWorkoutSet','completeWorkoutSession']) assert.ok(service.includes(token),token);
 });
 
-test('40/51 does not pre-implement history/performance analytics from 41/51',()=>{
+test('40/51 execution remains separate from the implemented 41/51 performance authority',()=>{
   const routes=gymBackendSource();
   const start=routes.indexOf("router.get('/gym/workout-sessions'");
-  const end=routes.indexOf("router.get('/gym/routines'",start);
+  const end=routes.indexOf("router.get('/gym/performance'",start);
+  const routines=routes.indexOf("router.get('/gym/routines'",end);
+  assert.ok(start>=0&&end>start&&routines>end,'execution and performance route boundaries must exist');
   const block=routes.slice(start,end);
   assert.doesNotMatch(block,/personalRecord|estimated1RM|e1RM|adherence|volumeBy|performanceChart/);
+  for(const route of ["router.post('/gym/workout-sessions/:id/sets'","router.post('/gym/workout-sessions/:id/complete'"])
+    assert.ok(block.includes(route),'execution route must remain within the protected boundary');
+  assert.match(routes.slice(end,routines),/gymHistoricalSetAdherence/,'historical analytics must have its own authority');
   const audit=read('scripts/erp-ui-wave-a-audit-v251.mjs');
   for(const token of ['GymWorkoutSession','WorkoutSessionPanel','workout execution 40']) assert.ok(audit.includes(token),token);
 });

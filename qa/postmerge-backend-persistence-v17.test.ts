@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { prisma } from '../backend/src/database/prisma.ts';
 import { createRealBackendHarness } from './support/real-backend-harness.ts';
 
 const QA_TENANT_RIF='00000000';
 const ADMIN_EMAIL='admin@erp.local';
 const QA_USER_EMAIL='qa58x5.20260825@demo.local';
-const OTHER_TENANT_SENTINEL_SKU='QA-XTENANT-20260825';
 const RUN=`QA58X5-${Date.now().toString(36).toUpperCase()}`;
 
 function unwrap(payload:any){return payload?.data ?? payload;}
@@ -159,14 +159,45 @@ test('post-merge real persistence: CRUD, audit, licensing and tenant isolation',
 
   await t.test('productos CRUD persists and foreign tenant sentinel is invisible',async()=>{
     await assertCrud({base,token,path:'/products',create:{sku:`${RUN}-SKU`,name:`${RUN} Producto`,cost:7.25,price:11.5,minStock:1,taxRate:16},update:{name:`${RUN} Producto Editado`,price:12.75},identity:(row)=>row.sku===`${RUN}-SKU`});
-    const sentinel=await prisma.product.findFirst({where:{sku:OTHER_TENANT_SENTINEL_SKU}});
-    assert.ok(sentinel,'Cross-tenant sentinel product is missing');
-    assert.notEqual(sentinel.tenantId,tenant.id,'Cross-tenant sentinel accidentally belongs to QA tenant');
-    await expectStatus(base,token,`/products/${sentinel.id}`,404);
-    await expectStatus(base,token,`/products/${sentinel.id}`,404,{method:'PUT',body:JSON.stringify({name:'ATTEMPTED CROSS TENANT UPDATE'})});
-    await expectStatus(base,token,`/products/${sentinel.id}`,404,{method:'DELETE'});
-    const unchanged=await prisma.product.findUnique({where:{id:sentinel.id}});
-    assert.equal(unchanged?.name,'QA Cross Tenant Sentinel','Cross-tenant sentinel was modified');
+    // The harness already validated the disposable database. Own this fixture
+    // instead of assuming a historical seed row exists in every isolated run.
+    const fixtureId=randomUUID();
+    const foreignTenant=await prisma.tenant.create({data:{rif:'QA-XTENANT-'+fixtureId,name:'QA isolation fixture'}});
+    try {
+      const sentinel=await prisma.product.create({data:{tenantId:foreignTenant.id,sku:'QA-XTENANT-'+fixtureId,name:'QA Cross Tenant Sentinel'}});
+      assert.notEqual(sentinel.tenantId,tenant.id,'Cross-tenant sentinel accidentally belongs to QA tenant');
+      await expectStatus(base,token,`/products/${sentinel.id}`,404);
+      await expectStatus(base,token,`/products/${sentinel.id}`,404,{method:'PUT',body:JSON.stringify({name:'ATTEMPTED CROSS TENANT UPDATE'})});
+      await expectStatus(base,token,`/products/${sentinel.id}`,404,{method:'DELETE'});
+      const unchanged=await prisma.product.findFirst({where:{id:sentinel.id,tenantId:foreignTenant.id}});
+      assert.equal(unchanged?.name,'QA Cross Tenant Sentinel','Cross-tenant sentinel was modified');
+    } finally {
+      await prisma.product.deleteMany({where:{tenantId:foreignTenant.id}});
+      await prisma.tenant.delete({where:{id:foreignTenant.id}});
+    }
+  });
+
+  await t.test('tenant RBAC replaces permission sets atomically and rejects platform grants',async()=>{
+    const role=await prisma.role.create({data:{tenantId:tenant.id,name:'QA-RBAC-'+randomUUID(),system:false}});
+    const path='/rbac/roles/'+encodeURIComponent(role.name)+'/permissions';
+    const readKeys=async()=>(await prisma.rolePermission.findMany({
+      where:{roleId:role.id,role:{tenantId:tenant.id}},include:{permission:true}
+    })).map(row=>row.permission.key).sort();
+    const replace=(permissionKeys:string[])=>({method:'PUT',body:JSON.stringify({permissionKeys})});
+    try{
+      await expectOk(base,token,path,replace(['dashboard.view','reports.view']));
+      assert.deepEqual(await readKeys(),['dashboard.view','reports.view']);
+      await expectStatus(base,token,path,403,replace(['dashboard.view','platform.manage']));
+      assert.deepEqual(await readKeys(),['dashboard.view','reports.view'],'denied grant changed prior permissions');
+      const expectedSets=[['clients.manage','dashboard.view'],['inventory.manage','reports.view']];
+      await Promise.all(expectedSets.map(keys=>expectOk(base,token,path,replace(keys))));
+      const final=await readKeys();
+      assert.ok(expectedSets.some(keys=>JSON.stringify(keys)===JSON.stringify(final)),
+        'concurrent replacement must commit one complete set, never merge both or leave an empty role');
+    }finally{
+      await prisma.rolePermission.deleteMany({where:{roleId:role.id}});
+      await prisma.role.delete({where:{id:role.id,tenantId:tenant.id}});
+    }
   });
 
   await t.test('cuentas bancarias CRUD persists across refresh',async()=>{

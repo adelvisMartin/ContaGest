@@ -58,14 +58,33 @@ const USERS = [
 
 function tenantId(req: any) { const id = req.context?.tenantId; if (!id) throw new HttpError(401, 'Falta tenant activo para RBAC.'); return id; }
 async function ensurePermission(key: string, description?: string) { if (!TENANT_PERMISSION_KEYS.has(key as any)) throw new HttpError(403, `El permiso ${key} está reservado a plataforma o no forma parte del catálogo tenant.`); return prisma.permission.upsert({ where: { key }, update: { description }, create: { key, description } }); }
-async function setRolePermissions(roleId: string, permissionKeys: string[]) { assertTenantPermissionKeys(permissionKeys); const permissions = []; for (const key of [...new Set(permissionKeys)]) permissions.push(await ensurePermission(key, `Permiso ${key}`)); await prisma.rolePermission.deleteMany({ where: { roleId } }); if (permissions.length) await prisma.rolePermission.createMany({ data: permissions.map((permission) => ({ roleId, permissionId: permission.id })), skipDuplicates: true }); }
+async function setRolePermissions(tenantId: string, roleId: string, permissionKeys: string[]) {
+  assertTenantPermissionKeys(permissionKeys);
+  await prisma.$transaction(async (tx) => {
+    // Serialize replacements of this tenant-owned role before checking its
+    // platform boundary. No intermediate empty permission set is committed.
+    const locked = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM public."Role"
+      WHERE "id"=${roleId} AND "tenantId"=${tenantId} FOR UPDATE
+    `;
+    if (!locked.length) throw new HttpError(404, 'Rol no encontrado.');
+    const platformPermissions = await tx.rolePermission.count({ where: { roleId, permission: { key: { startsWith: PLATFORM_PERMISSION_PREFIX } } } });
+    if (platformPermissions) throw new HttpError(403, 'Los roles de plataforma no pueden modificarse desde la administración RBAC de una empresa.');
+    const permissions = [];
+    for (const key of [...new Set(permissionKeys)].sort()) {
+      permissions.push(await tx.permission.upsert({ where: { key }, update: {}, create: { key, description: `Permiso ${key}` } }));
+    }
+    await tx.rolePermission.deleteMany({ where: { roleId } });
+    if (permissions.length) await tx.rolePermission.createMany({ data: permissions.map((permission) => ({ roleId, permissionId: permission.id })), skipDuplicates: true });
+  });
+}
 
 async function bootstrapTenant(tenantId: string) {
   for (const [key, description] of MODULE_PERMISSIONS) await ensurePermission(key, description);
   const roleMap = new Map<string, any>();
   for (const blueprint of ROLE_BLUEPRINTS) {
     const role = await prisma.role.upsert({ where: { tenantId_name: { tenantId, name: blueprint.name } }, update: { description: blueprint.description, system: blueprint.system }, create: { tenantId, name: blueprint.name, description: blueprint.description, system: blueprint.system } });
-    await assertRoleIsTenantManaged(role.id); await setRolePermissions(role.id, [...blueprint.permissions]); roleMap.set(blueprint.name, role);
+    await assertRoleIsTenantManaged(role.id); await setRolePermissions(tenantId, role.id, [...blueprint.permissions]); roleMap.set(blueprint.name, role);
   }
   for (const item of USERS) {
     const user = await prisma.userProfile.upsert({ where: { tenantId_email: { tenantId, email: item.email } }, update: { fullName: item.fullName, status: 'active' }, create: { tenantId, email: item.email, fullName: item.fullName, status: 'active' } });
@@ -138,7 +157,7 @@ async function upsertDemoUser(tenantId: string, body: z.infer<typeof demoUserSch
   return { id:user.id, email:user.email, fullName:user.fullName, role:role.name, expiresAt, maxModules:body.maxModules, enabledModules };
 }
 
-router.put('/roles/:name/permissions', asyncHandler(async (req, res) => { const body = rolePermissionsSchema.parse(req.body || {}); assertTenantPermissionKeys(body.permissionKeys); const role = await prisma.role.findUnique({ where: { tenantId_name: { tenantId: tenantId(req), name: decodeURIComponent(req.params.name) } } }); if (!role) throw new HttpError(404, 'Rol no encontrado. Ejecuta bootstrap RBAC primero.'); await assertRoleIsTenantManaged(role.id); await setRolePermissions(role.id, body.permissionKeys); ok(res, { roleId: role.id, permissionKeys: body.permissionKeys }); }));
+router.put('/roles/:name/permissions', asyncHandler(async (req, res) => { const body = rolePermissionsSchema.parse(req.body || {}); assertTenantPermissionKeys(body.permissionKeys); const role = await prisma.role.findUnique({ where: { tenantId_name: { tenantId: tenantId(req), name: decodeURIComponent(req.params.name) } } }); if (!role) throw new HttpError(404, 'Rol no encontrado. Ejecuta bootstrap RBAC primero.'); await assertRoleIsTenantManaged(role.id); await setRolePermissions(tenantId(req), role.id, body.permissionKeys); ok(res, { roleId: role.id, permissionKeys: body.permissionKeys }); }));
 router.post('/demo-users', asyncHandler(async (req, res) => { const body = demoUserSchema.parse(req.body || {}); if(!body.password)throw new HttpError(422,'La contraseña temporal es obligatoria.'); const result = await upsertDemoUser(tenantId(req), body); res.status(201).json({ ok: true, data: result, meta: {} }); }));
 router.put('/demo-users/:idOrEmail', asyncHandler(async (req, res) => { const body = demoUserSchema.parse(req.body || {}); const result = await upsertDemoUser(tenantId(req), body); ok(res, { ...result, idOrEmail: decodeURIComponent(req.params.idOrEmail) }); }));
 
