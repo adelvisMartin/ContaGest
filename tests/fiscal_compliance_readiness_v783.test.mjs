@@ -74,3 +74,18 @@ test('#1416 fiscal diagnostic never displays an obsolete period or presents an e
   assert.match(page,/EMITIDO INTERNAMENTE/);
   assert.match(page,/helperText=\{!validFiscalPeriod\(readinessPeriod\)/);
 });
+
+
+test('#1416 fiscal workspace uses live permissions and does not remount itself by emitting cached fiscal state',()=>{
+  const page=readFileSync(new URL('../frontend/src/pages/TaxesPage.jsx',import.meta.url),'utf8');
+  assert.match(page,/const \[governance,setGovernance\]=useState\(\{capabilities:\{\}\}\)/);
+  assert.match(page,/const \[documents,setDocuments\]=useState\(\[\]\)/);
+  assert.doesNotMatch(page,/Store\.set\(\{fiscalGovernance:/);
+  assert.match(page,/const request=\+\+fiscalRequest\.current/);
+  assert.match(page,/if\(request!==fiscalRequest\.current\)return/);
+  assert.match(page,/setLoading\(true\);setError\(''\);setGovernance\(\{capabilities:\{\}\}\);setDocuments\(\[\]\)/);
+  assert.match(page,/if\(saving\|\|loading\|\|!governance\.capabilities\?\.manageDocuments\)return/);
+  assert.match(page,/Reintentar consulta fiscal/);
+  assert.match(page,/!loading&&!error&&!governance\.denied&&governance\.loaded/);
+  assert.match(page,/aria-busy=\{loading\}/);
+});
