@@ -2,7 +2,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { HttpError } from '../../shared/http.js';
 import { resolveCanonicalPrice } from './pricing.service.js';
 
-export async function enforceCanonicalSalesPricing(req: Request, _res: Response, next: NextFunction) {
+export async function enforceCanonicalSalesPricing(req: Request, res: Response, next: NextFunction) {
   try {
     if (req.method !== 'POST' || req.path !== '/sales') return next();
     const context = (req as any).context as { tenantId?: string } | undefined;
@@ -13,7 +13,9 @@ export async function enforceCanonicalSalesPricing(req: Request, _res: Response,
     const documentCurrency = String(body.currency || 'VES').trim().toUpperCase();
     const instant = body.issueDate ? new Date(body.issueDate) : new Date();
     if (Number.isNaN(instant.getTime())) return next(new HttpError(422, 'issueDate inválido para resolver pricing.'));
-    if (!body.issueDate) body.issueDate = instant.toISOString();
+    // Keep server-generated time out of the client-intent fingerprint.
+    // The route uses this exact instant for the persisted document and FX.
+    res.locals.canonicalSalesPricingInstant = instant;
 
     body.lines = await Promise.all(body.lines.map(async (line: any) => {
       if (!line?.productId) return line;

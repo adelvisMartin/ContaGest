@@ -94,6 +94,15 @@ test('source projection follows app mounts, module manifest, CRUD generation, RB
   assert.equal(contract.conventions.correlationHeader, 'x-correlation-id');
   assert.ok(contract.conventions.errorEnvelope.required.includes('detail'));
   // #652 must not confuse an unrelated vertical addition with an API break.
+  const originalApp=sources['backend/src/app.ts'];
+  sources['backend/src/app.ts']=originalApp+" app.post('/api/v1/media/upload', csrfProtection, express.json({ limit: '5mb' }));";
+  sources['backend/src/modules/index.ts']+=" router.post('/media/upload', requireTenant, (_q,r)=>r.status(201).json({ok:true}));";
+  const mediaContract=buildApiContract(reader);
+  assert.equal(mediaContract.routes.filter(r=>r.method==='POST'&&r.path==='/api/v1/media/upload').length,1);
+  assert.ok(!mediaContract.conflicts.some(c=>c.key==='POST /api/v1/media/upload'));
+  sources['backend/src/app.ts']=originalApp+" app.post('/api/v1/media/upload', csrfProtection, express.json({ limit: '5mb' }), (_q,r)=>r.status(200).json({ok:true}));";
+  assert.ok(buildApiContract(reader).conflicts.some(c=>c.key==='POST /api/v1/media/upload'),'real duplicate handler must remain visible');
+  sources['backend/src/app.ts']=originalApp;
   const before=buildApiContract(reader);
   sources['backend/src/modules/verticals/unrelated.schemas.ts'] =
     'export const newVerticalSchema=z.object({newValue:z.string()});';

@@ -220,6 +220,7 @@ router.post('/', requirePermission('sales.manage'), validateBody(saleSchema), as
   }, async (tx) => {
     await validateTenantMutationReferences(tx, ctx.tenantId, '/sales', req.body);
     if (req.body.status !== 'draft') await assertPeriodOpen(ctx.tenantId, req.body.fiscalPeriod, tx);
+    const issueDate = req.body.issueDate || res.locals.canonicalSalesPricingInstant || new Date();
     const policy = await getFxPolicy(ctx.tenantId, tx);
     const fx = resolveFxContext({
       originalCurrency: req.body.currency,
@@ -227,7 +228,7 @@ router.post('/', requirePermission('sales.manage'), validateBody(saleSchema), as
       exchangeRate: req.body.exchangeRate,
       rateDate: req.body.exchangeRateDate,
       rateSource: req.body.exchangeRateSource,
-      documentDate: req.body.issueDate || new Date()
+      documentDate: issueDate
     });
     const number = req.body.number || (await allocateDocumentNumber({ tenantId: ctx.tenantId, key: SALES_INVOICE_SEQUENCE_KEY }, tx)).number;
     const sale = await tx.salesInvoice.create({
@@ -236,7 +237,7 @@ router.post('/', requirePermission('sales.manage'), validateBody(saleSchema), as
         clientId: req.body.clientId,
         number,
         controlNo: req.body.controlNo,
-        issueDate: req.body.issueDate,
+        issueDate,
         fiscalPeriod: req.body.fiscalPeriod,
         currency: fx.originalCurrency,
         exchangeRate: fx.exchangeRate,
