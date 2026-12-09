@@ -10,8 +10,8 @@ export const XLSX_LIMITS = Object.freeze({
 });
 
 export type XlsxCellValue = unknown;
-export type XlsxSheetInput = { name?: string; rows?: Record<string, XlsxCellValue>[] };
-export type XlsxWorkbookInput = { title?: string; sheets?: XlsxSheetInput[] };
+export type XlsxSheetInput = { name?: string; rows?: Record<string, XlsxCellValue>[]; headers?: readonly string[] };
+export type XlsxWorkbookInput = { title?: string; sheets?: XlsxSheetInput[]; layout?: 'report' | 'import' };
 
 export class XlsxLimitError extends Error {
   readonly code = 'XLSX_EXPORT_LIMIT_EXCEEDED';
@@ -94,7 +94,8 @@ function cellXml(ref: string, value: unknown, style: number): string {
   return `<c r="${ref}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${xmlEscape(text)}</t></is></c>`;
 }
 
-function worksheetXml(title: string, rows: Record<string, unknown>[], headers: string[]): string {
+function worksheetXml(title: string, rows: Record<string, unknown>[], headers: string[], importLayout: boolean): string {
+  const headerRow = importLayout ? 1 : 2;
   const widthCount = Math.max(headers.length, 1);
   const lastColumn = columnName(widthCount - 1);
   const cols = headers.map((header, index) => {
@@ -102,15 +103,16 @@ function worksheetXml(title: string, rows: Record<string, unknown>[], headers: s
     return `<col min="${index + 1}" max="${index + 1}" width="${width}" customWidth="1"/>`;
   }).join('');
   const titleCell = cellXml('A1', title, 1);
-  const headerCells = headers.map((header, index) => cellXml(`${columnName(index)}2`, header, 2)).join('');
+  const headerCells = headers.map((header, index) => cellXml(`${columnName(index)}${headerRow}`, header, 2)).join('');
   const dataRows = rows.map((row, rowIndex) => {
-    const excelRow = rowIndex + 3;
+    const excelRow = rowIndex + headerRow + 1;
     const cells = headers.map((header, columnIndex) => cellXml(`${columnName(columnIndex)}${excelRow}`, row[header] ?? '', 3)).join('');
     return `<row r="${excelRow}">${cells}</row>`;
   }).join('');
-  const merge = widthCount > 1 ? `<mergeCells count="1"><mergeCell ref="A1:${lastColumn}1"/></mergeCells>` : '';
-  const autoFilterEnd = Math.max(2, rows.length + 2);
-  return `${XML_HEADER}<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="2" topLeftCell="A3" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>${cols ? `<cols>${cols}</cols>` : ''}<sheetData><row r="1" ht="26" customHeight="1">${titleCell}</row><row r="2">${headerCells}</row>${dataRows}</sheetData>${merge}<autoFilter ref="A2:${lastColumn}${autoFilterEnd}"/></worksheet>`;
+  const merge = !importLayout && widthCount > 1 ? `<mergeCells count="1"><mergeCell ref="A1:${lastColumn}1"/></mergeCells>` : '';
+  const autoFilterEnd = rows.length + headerRow;
+  const titleRow = importLayout ? '' : `<row r="1" ht="26" customHeight="1">${titleCell}</row>`;
+  return `${XML_HEADER}<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="${headerRow}" topLeftCell="A${headerRow + 1}" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>${cols ? `<cols>${cols}</cols>` : ''}<sheetData>${titleRow}<row r="${headerRow}">${headerCells}</row>${dataRows}</sheetData>${merge}<autoFilter ref="A${headerRow}:${lastColumn}${autoFilterEnd}"/></worksheet>`;
 }
 
 function stylesXml(): string {
@@ -205,6 +207,7 @@ export function buildXlsxWorkbook(input: XlsxWorkbookInput): Uint8Array {
     throw new XlsxLimitError(`XLSX sheet limit exceeded: ${sheets.length} > ${XLSX_LIMITS.maxSheets}`);
   }
   const title = textValue(input.title || 'ContaGest-VE Export');
+  const importLayout = input.layout === 'import';
   let totalCells = 0;
   let totalTextChars = 0;
   const usedNames = new Set<string>();
@@ -213,12 +216,32 @@ export function buildXlsxWorkbook(input: XlsxWorkbookInput): Uint8Array {
     if (rows.length > XLSX_LIMITS.maxRowsPerSheet) {
       throw new XlsxLimitError(`XLSX row limit exceeded on sheet ${index + 1}: ${rows.length} > ${XLSX_LIMITS.maxRowsPerSheet}`);
     }
-    const headers = headersFromRows(rows);
-    totalCells += Math.max(headers.length, 1) * Math.max(rows.length + 2, 2);
+    const headers = importLayout ? [...(sheet.headers || [])] : headersFromRows(rows);
+    if (importLayout) {
+      if (!headers.length || headers.length > XLSX_LIMITS.maxColumns ||
+          new Set(headers.map(header => header.toLowerCase())).size !== headers.length ||
+          headers.some(header => !/^[A-Za-z][A-Za-z0-9_]{0,127}$/.test(header) ||
+            ['constructor','prototype'].includes(header.toLowerCase()))) {
+        throw new XlsxLimitError('Invalid import workbook headers');
+      }
+      if (rows.length > 5000) throw new XlsxLimitError('Import workbook row limit exceeded');
+      // Exchange files must preserve exact values, never silently truncate or
+      // strip invalid XML characters. The importer accepts scalar strings.
+      for (const row of rows) {
+        for (const header of headers) {
+          const value = row[header] ?? '';
+          if (typeof value !== 'string' || value.length > 8192 ||
+              /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/u.test(value)) {
+            throw new XlsxLimitError('Invalid import workbook cell');
+          }
+        }
+      }
+    }
+    totalCells += Math.max(headers.length, 1) * (rows.length + (importLayout ? 1 : 2));
     if (totalCells > XLSX_LIMITS.maxTotalCells) {
       throw new XlsxLimitError(`XLSX total cell limit exceeded: ${totalCells} > ${XLSX_LIMITS.maxTotalCells}`);
     }
-    totalTextChars = addTextBudget(totalTextChars, title);
+    if (!importLayout) totalTextChars = addTextBudget(totalTextChars, title);
     for (const header of headers) totalTextChars = addTextBudget(totalTextChars, header);
     for (const row of rows) {
       for (const header of headers) totalTextChars = addTextBudget(totalTextChars, row[header] ?? '');
@@ -231,7 +254,7 @@ export function buildXlsxWorkbook(input: XlsxWorkbookInput): Uint8Array {
     { name: 'xl/workbook.xml', data: workbookXml(prepared.map((sheet) => sheet.name)) },
     { name: 'xl/_rels/workbook.xml.rels', data: workbookRelationshipsXml(prepared.length) },
     { name: 'xl/styles.xml', data: stylesXml() },
-    ...prepared.map((sheet, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: worksheetXml(title, sheet.rows, sheet.headers) })),
+    ...prepared.map((sheet, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: worksheetXml(title, sheet.rows, sheet.headers, importLayout) })),
   ];
   return zipStore(entries);
 }
