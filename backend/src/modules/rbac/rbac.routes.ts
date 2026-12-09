@@ -71,7 +71,7 @@ async function setRolePermissions(tenantId: string, roleId: string, permissionKe
     const platformPermissions = await tx.rolePermission.count({ where: { roleId, permission: { key: { startsWith: PLATFORM_PERMISSION_PREFIX } } } });
     if (platformPermissions) throw new HttpError(403, 'Los roles de plataforma no pueden modificarse desde la administración RBAC de una empresa.');
     const permissions = [];
-    for (const key of [...new Set(permissionKeys)]) {
+    for (const key of [...new Set(permissionKeys)].sort()) {
       permissions.push(await tx.permission.upsert({ where: { key }, update: {}, create: { key, description: `Permiso ${key}` } }));
     }
     await tx.rolePermission.deleteMany({ where: { roleId } });
