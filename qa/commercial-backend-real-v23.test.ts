@@ -103,7 +103,12 @@ test('issue #23/#30 real DB: customer → subscription → governed restriction 
     const suspended=await expectOk(base,token,`/commercial/subscriptions/${subscriptionId}/suspend`,{method:'POST',body:JSON.stringify({reasonCode:'SEC_ATTACK_ACTIVE',scope:'subscription',evidenceRef:`incident:${RUN}`,effectiveAt:new Date().toISOString()})});
     restrictionCaseId=String(suspended.case?.id||'');assert.ok(restrictionCaseId);
     assert.equal(suspended.subscription.status,'suspended');
-    assert.equal(suspended.subscription.tenants.filter((item:any)=>item.status==='active').length,2);
+    // Governed mutation returns a summary, not the expanded list projection.
+    const suspendedRows=await expectOk(base,token,'/commercial/subscriptions?status=suspended');
+    const persistedSuspension=suspendedRows.find((item:any)=>String(item.id)===subscriptionId);
+    assert.ok(persistedSuspension,'Suspended subscription must remain listed');
+    assert.equal(persistedSuspension.tenants.filter((item:any)=>item.status==='active').length,2);
+    await expectStatus(base,token,'/commercial/payments',409,{method:'POST',body:JSON.stringify({subscriptionId,amount:45,currency:'USD',reference:`blocked:${RUN}`,status:'paid'})});
     const cases=await expectOk(base,token,`/commercial/subscriptions/${subscriptionId}/restriction-cases`);
     assert.ok(cases.some((item:any)=>String(item.id)===restrictionCaseId&&item.reasonCode==='SEC_ATTACK_ACTIVE'&&item.status==='open'));
 

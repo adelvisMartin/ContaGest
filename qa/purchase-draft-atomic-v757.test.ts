@@ -107,6 +107,7 @@ test('#757 draft deletion is atomic, audited and tenant-scoped in disposable Pos
         { suffix: 'SUPPLIER', supplierId: supplier.id, productId: undefined },
         { suffix: 'PRODUCT', supplierId: undefined, productId: product.id },
       ];
+      const ledgerBefore=await h.prisma.ledgerEntry.count({where:{tenantId:h.tenant.id,source:'purchase'}});
       for (const row of rows) {
         const number = `${RUN}-REF-${row.suffix}`;
         await h.status('/purchases', 409, {
@@ -123,7 +124,7 @@ test('#757 draft deletion is atomic, audited and tenant-scoped in disposable Pos
         }), 0, 'A rejected reference cannot leave a PurchaseInvoice');
         assert.equal(await h.prisma.ledgerEntry.count({
           where: { tenantId: h.tenant.id, source: 'purchase' },
-        }), 0, 'A rejected draft must not post to the ledger');
+        }), ledgerBefore, 'A rejected draft must not add to the ledger');
       }
     } finally {
       // Product creation owns a legacy price book and entry via #856 trigger.

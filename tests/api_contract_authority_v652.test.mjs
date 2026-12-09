@@ -81,6 +81,13 @@ test('source projection follows app mounts, module manifest, CRUD generation, RB
   };
   const files = Object.keys(sources);
   const reader = { list:(prefix)=>files.filter((file)=>file.startsWith(prefix)), read:(file)=>sources[file], exists:(file)=>Object.hasOwn(sources,file) };
+  sources['backend/src/app.ts'] += " app.post('/api/v1/media/upload', csrfProtection, express.json({ limit: '5mb' }));";
+  const parserOnly = buildApiContract(reader);
+  assert.ok(!parserOnly.routes.some(item=>item.path==='/api/v1/media/upload'),'parser alone is not an API operation');
+  sources['backend/src/app.ts'] += " app.post('/api/v1/media/upload', csrfProtection, express.json({ limit: '5mb' }), (_q:any,r:any)=>r.json({ok:true}));";
+  const withHandler = buildApiContract(reader);
+  assert.equal(withHandler.routes.filter(item=>item.path==='/api/v1/media/upload').length,1,'a real handler must remain visible');
+  sources['backend/src/app.ts']=sources['backend/src/app.ts'].split(" app.post('/api/v1/media/upload'")[0];
   const contract = buildApiContract(reader);
   const keys = contract.routes.map((item)=>`${item.method} ${item.path}`);
   assert.ok(keys.includes('POST /api/v1/auth/login'));

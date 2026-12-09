@@ -53,3 +53,14 @@ test('rejects hidden controls before trimming catalog labels, but accepts ordina
  }
  assert.equal(go('sku,name\nA1, Producto ').rows[0].name,'Producto');
 });
+
+test('checks untrimmed cells for unsafe controls before normalization',()=>{
+ for(const value of ['\u0085Producto','Producto\ufeff','\tProducto','Producto\u2028']){
+   const r=go(`sku,name\nA1,${value}`);
+   assert.equal(r.validCount,0);
+   assert.deepEqual(r.errors,[{row:2,code:'UNSAFE_TEXT',column:'name'}]);
+ }
+ const ok=go('sku,name,description\nA1,  Café  ,  Normal  ');
+ assert.equal(ok.validCount,1);
+ assert.equal(ok.rows[0].name,'Café');
+});

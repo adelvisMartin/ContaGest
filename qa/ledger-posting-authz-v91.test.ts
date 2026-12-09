@@ -14,7 +14,7 @@ test('issue #91 authenticated licensed user without accounting permissions canno
   t.after(async () => h.close());
 
   const database = await h.prisma.$queryRaw<Array<{ name: string }>>`SELECT current_database() AS name`;
-  assert.match(database[0]?.name || '', /_v91$/, 'RBAC test must run only on disposable #91 database');
+  assert.match(database[0]?.name || '', /^contagest_ledger_v91_run_e2e$/, 'RBAC test must run only on disposable #91 clone');
 
   const user = await h.prisma.userProfile.create({
     data: {
