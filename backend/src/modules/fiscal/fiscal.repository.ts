@@ -17,10 +17,12 @@ export async function lockFiscalPeriodMutation(
   if (!tenantId || !/^\d{4}-(0[1-9]|1[0-2])$/.test(period))
     throw new HttpError(422, 'Período o tenant inválido para mutación fiscal.',
       { code: 'FISCAL_PERIOD_LOCK_SCOPE_INVALID' });
-  await db.$queryRaw<Array<{ locked: unknown }>>(Prisma.sql`
+  // PostgreSQL returns void for this function. Project a supported scalar
+  // while acquiring the same transaction-scoped advisory lock.
+  await db.$queryRaw<Array<{ locked: string }>>(Prisma.sql`
     SELECT pg_advisory_xact_lock(
       hashtextextended(${'fiscal-period:'+tenantId+':'+period}, 910)
-    ) AS "locked"
+    )::text AS "locked"
   `);
 }
 
