@@ -128,3 +128,17 @@ test('#1391 role permission replacement is tenant-scoped, serialized and atomic'
   assert.ok(source.includes('setRolePermissions(tenantId(req), role.id, body.permissionKeys)'));
   assert.ok(source.includes('setRolePermissions(tenantId, role.id, [...blueprint.permissions])'));
 });
+
+
+test('#1411 reference middleware tolerates raw malformed line containers until schema validation',()=>{
+  const guard=read('backend/src/shared/middleware/tenant-reference-guard.ts');
+  assert.match(guard,/lines\?: unknown;/);
+  assert.match(guard,/function productIdsFromLines\(lines: unknown\): string\[\]/);
+  assert.match(guard,/if \(!Array\.isArray\(lines\)\) return \[\];/);
+  assert.equal((guard.match(/productIdsFromLines\(body\.lines\)/g)||[]).length,2);
+  assert.doesNotMatch(guard,/\(body\.lines \|\| \[\]\)\.map/);
+  const qa=read('qa/postmerge-backend-persistence-v17.test.ts');
+  assert.match(qa,/QA foreign product only/);
+  assert.match(qa,/not-an-array/);
+  assert.match(qa,/Rejected reference or malformed body created an invoice/);
+});
