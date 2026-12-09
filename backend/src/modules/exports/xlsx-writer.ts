@@ -202,7 +202,7 @@ function zipStore(entries: ZipEntry[]): Uint8Array {
 }
 
 export function buildXlsxWorkbook(input: XlsxWorkbookInput): Uint8Array {
-  const sheets = input.sheets?.length ? input.sheets : [{ name: 'Datos', rows: [] }];
+  const sheets: XlsxSheetInput[] = input.sheets?.length ? input.sheets : [{ name: 'Datos', rows: [] }];
   if (sheets.length > XLSX_LIMITS.maxSheets) {
     throw new XlsxLimitError(`XLSX sheet limit exceeded: ${sheets.length} > ${XLSX_LIMITS.maxSheets}`);
   }
