@@ -66,7 +66,7 @@ export async function createFiscalRuleVersion(input: {
     // A transaction-scoped advisory lock serializes version allocation and the
     // overlap check for one tenant/ruleKey without requiring privileged DB extensions.
     await tx.$queryRaw<Array<{ locked: unknown }>>(Prisma.sql`
-      SELECT pg_advisory_xact_lock(hashtextextended(${`${input.tenantId}:${input.ruleKey}`}, 561)) AS "locked"
+      SELECT pg_advisory_xact_lock(hashtextextended(${`${input.tenantId}:${input.ruleKey}`}, 561))::text AS "locked"
     `);
 
     const overlapping = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
@@ -183,7 +183,7 @@ export async function transitionFiscalRule(input: {
     if (input.action === 'ACTIVATE') {
       // Same advisory key as version allocation and the DB trigger.
       await tx.$queryRaw(Prisma.sql`
-        SELECT pg_advisory_xact_lock(hashtextextended(${input.tenantId + ':' + rule.ruleKey},561)) AS "locked"
+        SELECT pg_advisory_xact_lock(hashtextextended(${input.tenantId + ':' + rule.ruleKey},561))::text AS "locked"
       `);
       if (rule.supersedesId) {
         const predecessors = await tx.$queryRaw<FiscalRuleVersionRow[]>(Prisma.sql`
