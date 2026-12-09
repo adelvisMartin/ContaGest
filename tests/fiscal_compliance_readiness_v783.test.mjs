@@ -89,3 +89,20 @@ test('#1416 fiscal workspace uses live permissions and does not remount itself b
   assert.match(page,/!loading&&!error&&!governance\.denied&&governance\.loaded/);
   assert.match(page,/aria-busy=\{loading\}/);
 });
+
+
+test('#1416 manual fiscal document confirmation is external-only and keeps failed form input',()=>{
+  const page=readFileSync(new URL('../frontend/src/pages/TaxesPage.jsx',import.meta.url),'utf8');
+  const submit=page.slice(page.indexOf('async function submitDocument'),page.indexOf('const columns='));
+  assert.match(submit,/if\(documentSubmitting\.current\)return/);
+  assert.match(submit,/const number=form\.number\.trim\(\)/);
+  assert.match(submit,/const command=\{kind:form\.kind,number,period:form\.period,module:'fiscal',payload\}/);
+  assert.match(submit,/record\.status!=='external'\|\|record\.legalProvenance!=='UNVERIFIED_EXTERNAL'/);
+  assert.ok(submit.indexOf("record.status!=='external'")<submit.indexOf("notify('Soporte externo registrado"));
+  assert.match(submit,/record\.number!==command\.number\|\|record\.period!==command\.period\|\|record\.kind!==command\.kind/);
+  assert.match(submit,/documentSubmitting\.current=false/);
+  assert.match(page,/onSubmit=\{submitDocument\} aria-busy=\{saving\}/);
+  assert.match(page,/Registro externo no confirmado/);
+  assert.match(page,/InputProps=\{\{readOnly:true\}\}/);
+  assert.doesNotMatch(page,/label="Registro externo \(no comprobante SENIAT\)" value="fiscal" onChange=\{\(\)=>\{\}\}/);
+});
