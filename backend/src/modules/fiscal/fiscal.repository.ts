@@ -381,14 +381,20 @@ export async function persistCloseEvidence(db: FiscalDb, input: {
   postCloseHash: string;
   closedBy?: string | null;
 }) {
+  // The caller holds lockFiscalPeriodMutation through close and audit.
+  // Allocate the next revision without replacing any prior evidence.
   const id = randomUUID();
   await db.$executeRaw(Prisma.sql`
     INSERT INTO public."FiscalCloseEvidence" (
-      "id", "tenantId", "closingPeriodId", "period", "module", "prechecks", "postCloseReport", "postCloseHash", "closedBy"
-    ) VALUES (
-      ${id}::uuid, ${input.tenantId}, ${input.closingPeriodId}, ${input.period}, ${input.module},
-      ${JSON.stringify(input.prechecks)}::jsonb, ${JSON.stringify(input.postCloseReport)}::jsonb, ${input.postCloseHash}, ${input.closedBy || null}
+      "id", "tenantId", "closingPeriodId", "period", "module", "prechecks", "postCloseReport", "postCloseHash", "closedBy", "closeRevision"
     )
+    SELECT
+      ${id}::uuid, ${input.tenantId}, ${input.closingPeriodId}, ${input.period}, ${input.module},
+      ${JSON.stringify(input.prechecks)}::jsonb, ${JSON.stringify(input.postCloseReport)}::jsonb, ${input.postCloseHash}, ${input.closedBy || null},
+      COALESCE(MAX("closeRevision"), 0) + 1
+    FROM public."FiscalCloseEvidence"
+    WHERE "tenantId"=${input.tenantId} AND "closingPeriodId"=${input.closingPeriodId}
+      AND "period"=${input.period} AND "module"=${input.module}
   `);
   return { id, ...input };
 }
@@ -400,7 +406,7 @@ export async function getCloseEvidence(tenantId: string, period: string, module:
     SELECT "id", "period", "module", "prechecks", "postCloseReport", "postCloseHash", "closedBy", "createdAt"
     FROM public."FiscalCloseEvidence"
     WHERE "tenantId"=${tenantId} AND "period"=${period} AND "module"=${module}
-    ORDER BY "createdAt" DESC
+    ORDER BY "closeRevision" DESC, "createdAt" DESC, "id" DESC
     LIMIT 1
   `);
   return rows[0] || null;
