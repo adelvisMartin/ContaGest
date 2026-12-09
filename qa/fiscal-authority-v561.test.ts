@@ -205,6 +205,13 @@ test('issue #561 keeps fiscal rules historical and numbering unique under concur
     kind: 'invoice', period: PERIOD, module: 'fiscal', payload: { run: RUN, retry: true },
     ruleKeys: [`iva.${RUN.toLowerCase()}`], effectiveAt: '2099-06-20T12:00:00.000Z', prefix: `${RUN}-`, width: 4
   };
+  const beforeMissingKey=await h.prisma.fiscalDocument.count({where:{tenantId:h.tenant.id,period:PERIOD,kind:'invoice'}});
+  await h.status('/fiscal/documents/issue',428,{method:'POST',body:JSON.stringify(retryBody)});
+  assert.equal(await h.prisma.fiscalDocument.count({where:{tenantId:h.tenant.id,period:PERIOD,kind:'invoice'}}),beforeMissingKey,
+    'missing idempotency key must not mint a fiscal document');
+  await h.status('/fiscal/documents/issue',400,{method:'POST',headers:{'Idempotency-Key':'short'},body:JSON.stringify(retryBody)});
+  assert.equal(await h.prisma.fiscalDocument.count({where:{tenantId:h.tenant.id,period:PERIOD,kind:'invoice'}}),beforeMissingKey,
+    'invalid idempotency key must not mint a fiscal document');
   const first = await h.ok('/fiscal/documents/issue', { method: 'POST', headers: { 'Idempotency-Key': retryKey }, body: JSON.stringify(retryBody) });
   const issuedReplay = await h.ok('/fiscal/documents/issue', { method: 'POST', headers: { 'Idempotency-Key': retryKey }, body: JSON.stringify(retryBody) });
   assert.equal(issuedReplay.id, first.id, 'Idempotency-Key retry must return the same document');
