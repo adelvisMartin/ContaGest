@@ -4,6 +4,7 @@ import { prisma } from '../../database/prisma.js';
 import { asyncHandler, HttpError, ok } from '../../shared/http.js';
 import { requirePermission, requireTenant } from '../../shared/middleware/context.js';
 import { validateBody } from '../../shared/middleware/validate.js';
+import { validateTenantMutationReferences } from '../../shared/middleware/tenant-reference-guard.js';
 import { assertBalanced, assertPeriodOpen, inverseLedgerLines, salesInvoiceLinesForLedger } from '../accounting/accounting.service.js';
 import { resolveSemanticPostingAccounts } from '../chart-accounts/account-role.repository.js';
 import { writeAudit } from '../../shared/services/audit.service.js';
@@ -217,6 +218,9 @@ router.post('/', requirePermission('sales.manage'), validateBody(saleSchema), as
       return { ...sale, ledgerEntryId: ledger?.id || null };
     }
   }, async (tx) => {
+    // Revalidate tenant-owned references in the same transaction as creation,
+    // using the canonical guard already shared with purchases and middleware.
+    await validateTenantMutationReferences(tx, ctx.tenantId, '/sales', req.body);
     if (req.body.status !== 'draft') await assertPeriodOpen(ctx.tenantId, req.body.fiscalPeriod, tx);
     const policy = await getFxPolicy(ctx.tenantId, tx);
     const fx = resolveFxContext({

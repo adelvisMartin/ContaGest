@@ -140,3 +140,17 @@ test('dedicated workflow runs PostgreSQL 17, migration, unit/API/DB/upgrade and 
   assert.match(workflow, /build:backend/);
   assert.match(workflow, /actions\/upload-artifact@v7/);
 });
+
+
+test('#1410 ledger API and SQL share one guard-approved disposable clone',()=>{
+  const authz=read('qa/ledger-posting-authz-v91.test.ts');
+  assert.match(workflow,/createdb -h 127\.0\.0\.1 -U postgres -T contagest_ledger_v91_e2e contagest_ledger_v91_api_e2e/);
+  assert.equal((workflow.match(/127\.0\.0\.1:5432\/contagest_ledger_v91_api_e2e\?schema=public/g)||[]).length,4);
+  for(const qa of [authz,realQa]){
+    assert.match(qa,/createRealBackendHarness\(\)/);
+    assert.match(qa,/assert\.equal\(database\[0\]\?\.name, 'contagest_ledger_v91_api_e2e'/);
+    assert.doesNotMatch(qa,/approvedDatabaseNames/);
+  }
+  assert.match(dbQa,/IF current_database\(\) <> 'contagest_ledger_v91_api_e2e' THEN/);
+  assert.match(dbQa,/BEGIN;[\s\S]*ROLLBACK;/);
+});

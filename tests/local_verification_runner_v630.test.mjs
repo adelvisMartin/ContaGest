@@ -7,6 +7,7 @@ import {
   buildProfilePlan,
   computeManifestHash,
   ephemeralDatabaseConfig,
+  ephemeralDatabaseEnvironment,
   profilesForRouterDomains,
   resolveGitContext,
   runPlan,
@@ -21,6 +22,8 @@ import {
   sanitizeText,
   tenantIsolationSmokeSql,
 } from '../scripts/canonical-database-gate-v632.mjs';
+
+import { assertQaDisposableDatabaseConfig } from '../qa/support/disposable-database-guard-v1288.mjs';
 
 function initRepo() {
   const root = execFileSync('mktemp', ['-d'], { encoding: 'utf8' }).trim();
@@ -210,4 +213,25 @@ test('#632 two-tenant smoke is negative, transactional and rollback-safe', () =>
   assert.match(sql, /foreign_key_violation/);
   assert.match(sql, /cg632-tenant-a/);
   assert.match(sql, /cg632-tenant-b/);
+});
+
+
+test('#1410 child database aliases never inherit a shared or production target',()=>{
+  const inherited=Object.freeze({
+    NODE_ENV:'development',
+    DATABASE_URL:'postgresql://u:synthetic@127.0.0.1:5432/shared',
+    DATABASE_RUNTIME_URL:'postgresql://u:synthetic@db.example.test/production',
+    DIRECT_DATABASE_URL:'postgresql://u:synthetic@db.example.test/production',
+    LOCAL_VERIFY_DATABASE_ADMIN_URL:'postgresql://u:synthetic@127.0.0.1:5432/postgres'
+  });
+  const config=ephemeralDatabaseConfig({candidateSha:'a'.repeat(40),env:inherited});
+  const env=ephemeralDatabaseEnvironment(inherited,config);
+  assert.equal(env.NODE_ENV,'test');
+  for(const key of ['DATABASE_URL','DATABASE_RUNTIME_URL','DIRECT_DATABASE_URL']){
+    assert.equal(env[key],config.databaseUrl);
+  }
+  assert.equal(assertQaDisposableDatabaseConfig(env),config.databaseName);
+  assert.equal(inherited.NODE_ENV,'development');
+  assert.match(inherited.DIRECT_DATABASE_URL,/production$/);
+  assert.equal(env.LOCAL_VERIFY_DATABASE_ADMIN_URL,inherited.LOCAL_VERIFY_DATABASE_ADMIN_URL);
 });

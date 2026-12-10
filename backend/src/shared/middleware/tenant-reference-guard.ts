@@ -10,11 +10,18 @@ type TenantMutationBody = {
   supplierId?: unknown;
   periodId?: unknown;
   productId?: unknown;
-  lines?: Array<{ productId?: unknown }>;
+  lines?: unknown;
 };
 
 const asId = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim() : null;
 const unique = (values: Array<string | null>) => [...new Set(values.filter((value): value is string => Boolean(value)))];
+
+// Global middleware sees raw JSON before Zod. Extract only safe references;
+// the endpoint validator remains responsible for rejecting malformed bodies.
+function productIdsFromLines(lines: unknown): string[] {
+  if (!Array.isArray(lines)) return [];
+  return unique(lines.map(line => asId(line?.productId)));
+}
 
 function crossTenantReference(fields: string[]) {
   return new HttpError(409, 'Una o más referencias no están disponibles para el tenant autenticado.', {
@@ -48,7 +55,7 @@ export async function validateTenantMutationReferences(
       const client = await db.client.findFirst({ where: { id: clientId, tenantId }, select: { id: true } });
       if (!client) throw crossTenantReference(['clientId']);
     }
-    await assertProducts(db, tenantId, unique((body.lines || []).map((line) => asId(line?.productId))));
+    await assertProducts(db, tenantId, productIdsFromLines(body.lines));
     return;
   }
 
@@ -58,7 +65,7 @@ export async function validateTenantMutationReferences(
       const supplier = await db.supplier.findFirst({ where: { id: supplierId, tenantId }, select: { id: true } });
       if (!supplier) throw crossTenantReference(['supplierId']);
     }
-    await assertProducts(db, tenantId, unique((body.lines || []).map((line) => asId(line?.productId))));
+    await assertProducts(db, tenantId, productIdsFromLines(body.lines));
     return;
   }
 

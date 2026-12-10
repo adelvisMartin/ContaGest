@@ -11,7 +11,7 @@ test('#637 QA uses real server-bound session, never sid-less bearer or bypass',(
   assert.match(qa,/harness\.issueSessionTokenFor\(qaUser\)/);
   assert.doesNotMatch(qa,/signAccessToken\(/);
   assert.match(harness,/INSERT INTO public\."UserSession"/);
-  assert.match(harness,/return signAccessToken\(\{id:user\.id,email:user\.email\},tenant\.id,id\)/);
+  assert.match(harness,/return signAccessToken\(\{id:user\.id,email:user\.email\},fixtureTenantId,id\)/);
   assert.match(harness,/cleanupFixtureSessions\(/);
 });
 test('#637 protected CRUD contract stays fail closed during QA',()=>{
@@ -32,19 +32,17 @@ test('#637 high-risk QA validates exact ephemeral database before creating sessi
   assert.ok(harnessEntry>=0&&connectedDatabaseCheck>harnessEntry &&
     tenantLookup>connectedDatabaseCheck&&sessionInsert>connectedDatabaseCheck,
     'The database preflight must precede all test tenant/session mutations');
-  assert.match(harness,/approvedDatabaseNames\.includes\(db\[0\]\?\.name\)/);
-  assert.match(harness,/process\.env\.NODE_ENV,'test'/);
-  const suites=[
-    ['financial-decimal-real-v90.test.ts',["'contagest_financial_v90_e2e'","'contagest_ledger_v91'"]],
-    ['ledger-posting-real-v91.test.ts',["'contagest_ledger_v91'"]],
-    ['fiscal-governance-v96.test.ts',["'contagest_fiscal_v96_e2e'"]]
-  ];
-  for(const [file,approved] of suites){
-    const source=readFileSync(new URL('../qa/'+file,import.meta.url),'utf8');
-    assert.match(source,/approvedDatabaseNames:\[/,'Missing opt-in for '+file);
-    for(const name of approved)assert.ok(source.includes(name),
-      'Expected disposable database not allowlisted for '+file+': '+name);
-  }
+  const guardCall=harness.indexOf('assertQaDisposableDatabaseConfig(process.env,options.approvedDatabaseNames)',harnessEntry);
+  assert.ok(guardCall>harnessEntry&&guardCall<connectedDatabaseCheck);
+  assert.match(harness,/if\(databases\[0\]\?\.name!==expectedDatabase\)/);
+  const financial=readFileSync(new URL('../qa/financial-decimal-real-v90.test.ts',import.meta.url),'utf8');
+  assert.match(financial,/approvedDatabaseNames:\[/);
+  for(const name of ['contagest_financial_v90_e2e','contagest_ledger_v91_api_e2e'])assert.ok(financial.includes(name));
+  const ledger=readFileSync(new URL('../qa/ledger-posting-real-v91.test.ts',import.meta.url),'utf8');
+  assert.match(ledger,/createRealBackendHarness\(\)/);
+  assert.match(ledger,/contagest_ledger_v91_api_e2e/);
+  const fiscal=readFileSync(new URL('../qa/fiscal-governance-v96.test.ts',import.meta.url),'utf8');
+  assert.match(fiscal,/contagest_fiscal_v96_e2e/);
 });
 
 test('#90/#96 QA preserve immutable fiscal and posted financial evidence',()=>{

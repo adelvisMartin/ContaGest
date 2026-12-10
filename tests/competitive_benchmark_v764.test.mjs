@@ -129,6 +129,10 @@ test('#707 current CRM and Projects source reviews cannot promote partial code t
       f=>{f.implementationReview.baselineSha='unknown';},
       f=>{f.implementationReview.sourcePaths=['../../private.txt'];},
       f=>{f.implementationReview.sourcePaths=['backend/src/../private.ts'];},
+      f=>{f.implementationReview.sourcePaths=['backend/src/modules//private.routes.ts'];},
+      f=>{f.implementationReview.sourcePaths=['backend/src/modules/private..routes.ts'];},
+      f=>{f.implementationReview.sourcePaths=['backend/src/modules/.private.routes.ts'];},
+      f=>{f.implementationReview.sourcePaths=['backend/src/modules/private.routes.ts?secret'];},
       f=>{f.implementationReview.remaining='';},
       f=>{f.status='EXISTS';},
       f=>{f.assessmentLevel='INFERRED_FROM_BACKLOG';}
