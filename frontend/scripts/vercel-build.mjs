@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { logVercelConfigProvenance } from '../../scripts/vercel-config-provenance.mjs';
 
 const stages = Object.freeze([
   { id:'identity', command:'npm', args:['run','build:identity'] },
@@ -24,6 +25,10 @@ function runStage(stage, index) {
   const startedAt = Date.now();
   const context = safeBuildContext();
   console.log(`[vercel-build][START] stage=${stage.id} index=${index + 1}/${stages.length} sha=${context.sha} ref=${context.ref} env=${context.environment} node=${context.node}`);
+
+  if (process.env.VERCEL && (stage.id === 'identity' || stage.id === 'source-qa')) {
+    logVercelConfigProvenance(stage.id);
+  }
 
   const diagnosticSource = stage.id === 'source-qa' && process.env.VERCEL;
   const command = diagnosticSource ? process.execPath : stage.command;
