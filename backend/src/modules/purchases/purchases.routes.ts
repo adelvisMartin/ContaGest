@@ -182,14 +182,21 @@ router.post('/', validateBody(purchaseSchema), asyncHandler(async (req, res) => 
       });
       ledgerEntryId = ledgerEntry.id;
     }
-    return { data: { ...purchase, ledgerEntryId }, resourceType: 'PurchaseInvoice', resourceId: purchase.id };
+    const data = { ...purchase, ledgerEntryId };
+    // Creation (including a draft) and its business audit are one mutation.
+    // Keep the existing audit shape and action, but fail closed on audit error.
+    await writeAudit({
+      tenantId: ctx.tenantId, userId: ctx.userId, action: 'create',
+      entity: 'PurchaseInvoice', entityId: purchase.id,
+      after: JSON.parse(JSON.stringify(data)),
+      ipAddress: ctx.ip, userAgent: ctx.userAgent
+    }, tx);
+    return { data, resourceType: 'PurchaseInvoice', resourceId: purchase.id };
   });
 
   res.setHeader('Idempotency-Replayed', execution.replayed ? 'true' : 'false');
   if (execution.replayed) {
     await writeAudit({ tenantId: ctx.tenantId, userId: ctx.userId, action: 'idempotency.replay', entity: 'PurchaseInvoice', entityId: (execution.data as any).id, after: { scope: 'purchases.create', recordId: execution.recordId, originalRequestId: execution.originalRequestId, requestId: requestId(req) }, ipAddress: ctx.ip, userAgent: ctx.userAgent });
-  } else {
-    await writeAudit({ tenantId: ctx.tenantId, userId: ctx.userId, action: 'create', entity: 'PurchaseInvoice', entityId: (execution.data as any).id, after: execution.data, ipAddress: ctx.ip, userAgent: ctx.userAgent });
   }
   ok(res, execution.data, execution.responseCode);
 }));
@@ -199,7 +206,6 @@ router.patch('/:id/cancel', validateBody(cancellationSchema), asyncHandler(async
   const actorId = requireActor(ctx);
   const purchaseId = req.params.id;
   const scope = 'purchases.cancel';
-  let beforePurchase: any = null;
 
   const execution = await runFinancialIdempotentMutation({
     tenantId: ctx.tenantId,
@@ -226,7 +232,6 @@ router.patch('/:id/cancel', validateBody(cancellationSchema), asyncHandler(async
     `;
     const purchase = await tx.purchaseInvoice.findFirst({ where: { id: purchaseId, tenantId: ctx.tenantId }, include: { supplier: true, lines: true } });
     if (!purchase) throw new HttpError(404, 'Compra no encontrada.');
-    beforePurchase = purchase;
     if (purchase.status === 'draft') throw new HttpError(409, 'Los borradores se eliminan; no se anulan.');
     const activeRetentions=await tx.$queryRaw<Array<{id:string}>>`
       SELECT "id" FROM public."FiscalWithholdingApplication"
@@ -294,14 +299,20 @@ router.patch('/:id/cancel', validateBody(cancellationSchema), asyncHandler(async
       reversalId = reversal.id;
     }
     const cancelled = await tx.purchaseInvoice.update({ where: { id: purchase.id }, data: { status: 'cancelled' }, include: { supplier: true, lines: true } });
-    return { data: { purchase: cancelled, reversalId, reversedEntries: [original.id], alreadyCancelled: false }, resourceType: 'PurchaseInvoice', resourceId: purchase.id };
+    const data = { purchase: cancelled, reversalId, reversedEntries: [original.id], alreadyCancelled: false };
+    await writeAudit({
+      tenantId: ctx.tenantId, userId: actorId, action: 'cancel',
+      entity: 'PurchaseInvoice', entityId: purchase.id,
+      before: JSON.parse(JSON.stringify(purchase)),
+      after: JSON.parse(JSON.stringify({ ...data, reason: req.body.reason || 'Anulación solicitada desde Compras', reversalFiscalPeriod })),
+      ipAddress: ctx.ip, userAgent: ctx.userAgent
+    }, tx);
+    return { data, resourceType: 'PurchaseInvoice', resourceId: purchase.id };
   });
 
   res.setHeader('Idempotency-Replayed', execution.replayed ? 'true' : 'false');
   if (execution.replayed) {
     await writeAudit({ tenantId: ctx.tenantId, userId: ctx.userId, action: 'idempotency.replay', entity: 'PurchaseInvoice', entityId: purchaseId, after: { scope, recordId: execution.recordId, originalRequestId: execution.originalRequestId, requestId: requestId(req) }, ipAddress: ctx.ip, userAgent: ctx.userAgent });
-  } else {
-    await writeAudit({ tenantId: ctx.tenantId, userId: ctx.userId, action: 'cancel', entity: 'PurchaseInvoice', entityId: purchaseId, before: beforePurchase, after: { ...execution.data, reason: req.body.reason || 'Anulación solicitada desde Compras', reversalFiscalPeriod: req.body.reversalFiscalPeriod || beforePurchase?.fiscalPeriod }, ipAddress: ctx.ip, userAgent: ctx.userAgent });
   }
   ok(res, execution.data, execution.responseCode);
 }));

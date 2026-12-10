@@ -75,3 +75,20 @@ test('#757 purchase creation revalidates supplier/product references in the fina
   assert.ok(command>=0&&check>command&&insert>check&&ledger>insert);
   assert.doesNotMatch(create.slice(command,insert),/await prisma\.supplier\.create|await prisma\.product\.create/);
 });
+
+
+test('#1415 purchase creation and business audit commit together without duplicate create on replay',()=>{
+  const create=routes.slice(routes.indexOf("router.post('/', validateBody(purchaseSchema)"),routes.indexOf("router.patch('/:id/cancel'"));
+  const command=create.indexOf('}, async (tx) => {');
+  const insert=create.indexOf('await tx.purchaseInvoice.create(',command);
+  const audit=create.indexOf('await writeAudit({',insert);
+  const auditTx=create.indexOf('}, tx);',audit);
+  const returned=create.indexOf("return { data, resourceType: 'PurchaseInvoice', resourceId: purchase.id };",auditTx);
+  const response=create.indexOf("res.setHeader('Idempotency-Replayed'",returned);
+  assert.ok(command>=0&&insert>command&&audit>insert&&auditTx>audit&&returned>auditTx&&response>returned);
+  assert.match(create.slice(audit,auditTx),/action: 'create'/);
+  assert.match(create.slice(audit,auditTx),/entityId: purchase\.id/);
+  assert.match(create.slice(audit,auditTx),/after: JSON\.parse\(JSON\.stringify\(data\)\)/);
+  assert.doesNotMatch(create.slice(response),/action: 'create'/);
+  assert.match(create.slice(response),/if \(execution\.replayed\)/);
+});

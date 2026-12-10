@@ -84,3 +84,33 @@ test('internal XLSX writer caps aggregate text before XML/ZIP amplification', ()
     (error: unknown) => error instanceof XlsxLimitError && /text/i.test(error.message),
   );
 });
+
+
+test('master exchange XLSX starts with import headers even when empty and preserves values as literal strings',()=>{
+  const headers=['sku','name','cost','barcode'];
+  const input={layout:'import' as const,sheets:[{name:'inventory',headers,rows:[
+    {sku:'000123',name:'=2+2 & Café 🐎',cost:'999999999999.123456789',barcode:'0012345678901',stock:'forbidden'}
+  ]}]};
+  const sheet=zipEntries(buildXlsxWorkbook(input)).get('xl/worksheets/sheet1.xml')!.toString('utf8');
+  assert.match(sheet,/<row r="1"><c r="A1" s="2" t="inlineStr"><is><t xml:space="preserve">sku<\/t>/);
+  assert.match(sheet,/<row r="2"><c r="A2" s="3" t="inlineStr"><is><t xml:space="preserve">000123<\/t>/);
+  assert.match(sheet,/=2\+2 &amp; Café 🐎/);
+  assert.match(sheet,/999999999999\.123456789/);
+  assert.match(sheet,/0012345678901/);
+  assert.match(sheet,/autoFilter ref="A1:D2"/);
+  assert.doesNotMatch(sheet,/<f[ >]|forbidden|mergeCell/);
+  const empty=zipEntries(buildXlsxWorkbook({layout:'import',sheets:[{name:'inventory',headers,rows:[]}]}))
+    .get('xl/worksheets/sheet1.xml')!.toString('utf8');
+  assert.match(empty,/autoFilter ref="A1:D1"/);
+  assert.match(empty,/>barcode<\/t>/);
+  assert.doesNotMatch(empty,/<row r="2">/);
+});
+
+test('master exchange layout rejects duplicate, hostile, missing or oversized data without truncation',()=>{
+  for(const headers of [[],['sku','SKU'],['constructor'],['bad header']]){
+    assert.throws(()=>buildXlsxWorkbook({layout:'import',sheets:[{headers,rows:[]}]}),XlsxLimitError);
+  }
+  for(const value of ['a'.repeat(8193),'a\u0000b','\ud800',12.5]){
+    assert.throws(()=>buildXlsxWorkbook({layout:'import',sheets:[{headers:['sku'],rows:[{sku:value}]}]}),XlsxLimitError);
+  }
+});

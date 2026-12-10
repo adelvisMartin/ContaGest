@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { createRealBackendHarness } from './support/real-backend-harness.ts';
 import { prepareQaSemanticPosting, prepareQaManualPostingAccounts } from './support/semantic-posting-fixture.ts';
 
@@ -60,6 +61,109 @@ test('post-merge financial workflows persist and enforce domain invariants',asyn
     assert.ok(Array.isArray(trial)&&trial.some((row:any)=>row.accountCode===`${RUN}.D`),'Trial balance omitted posted account');
   });
 
+  await t.test('ventas: draft deletion audit failure rolls back invoice and lines',async()=>{
+    const draft=await h.ok('/sales',{method:'POST',body:JSON.stringify({
+      number:`${RUN}-SALE-AUDIT-ROLLBACK`,fiscalPeriod:OPEN_PERIOD,status:'draft',
+      lines:[{description:'QA draft audit rollback',quantity:'1',unitPrice:'10',taxRate:'0'}]
+    })});
+    ids.sales.push(draft.id);
+    const guard='qa_sale_'+randomUUID().replaceAll('-','');
+    assert.match(guard,/^qa_sale_[a-f0-9]{32}$/);
+    assert.match(draft.id,/^[a-f0-9-]{36}$/i);
+    assert.match(h.tenant.id,/^[a-f0-9-]{36}$/i);
+    try{
+      await h.prisma.$executeRawUnsafe(`
+        CREATE FUNCTION public."${guard}"() RETURNS trigger LANGUAGE plpgsql AS $saleaudit$
+        BEGIN
+          IF NEW."tenantId"='${h.tenant.id}' AND NEW."entityId"='${draft.id}'
+            AND NEW."entity"='salesInvoice' AND NEW."action"='delete-draft'
+          THEN RAISE EXCEPTION 'QA_SALE_DELETE_AUDIT_FAILURE';
+          END IF;
+          RETURN NEW;
+        END;
+        $saleauditimport test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { createRealBackendHarness } from './support/real-backend-harness.ts';
+import { prepareQaSemanticPosting, prepareQaManualPostingAccounts } from './support/semantic-posting-fixture.ts';
+
+const RUN=`QA58FIN-${Date.now().toString(36).toUpperCase()}`;
+const OPEN_PERIOD='2097-07';
+const CLOSED_PERIOD='2097-08';
+
+const num=(value:any)=>Number(value||0);
+const balanced=(lines:any[])=>Math.round((lines.reduce((s,l)=>s+num(l.debit),0)-lines.reduce((s,l)=>s+num(l.credit),0))*100)/100===0;
+
+test('post-merge financial workflows persist and enforce domain invariants',async(t)=>{
+  const h=await createRealBackendHarness();
+  const ids={sales:[] as string[],purchases:[] as string[],ledgers:[] as string[],closing:[] as string[],bankAccounts:[] as string[],bankMovements:[] as string[],employees:[] as string[],payrollPeriods:[] as string[],payrollReceipts:[] as string[],audits:[] as string[]};
+  t.after(async()=>{
+    await h.prisma.auditLog.deleteMany({where:{OR:[{entityId:{in:[...ids.sales,...ids.purchases,...ids.closing,...ids.bankAccounts,...ids.bankMovements,...ids.employees,...ids.payrollPeriods,...ids.payrollReceipts]}},{after:{path:['qaRun'],equals:RUN} as any}]}}).catch(()=>undefined);
+    await h.prisma.payrollReceipt.deleteMany({where:{id:{in:ids.payrollReceipts}}}).catch(()=>undefined);
+    await h.prisma.payrollPeriod.deleteMany({where:{id:{in:ids.payrollPeriods}}}).catch(()=>undefined);
+    await h.prisma.employee.deleteMany({where:{id:{in:ids.employees}}}).catch(()=>undefined);
+    // The canonical opening-balance service writes an append-only provenance
+    // link. Delete only this run's synthetic links inside the disposable QA DB
+    // before clearing its movements and account; never use generic API deletion.
+    for (const accountId of ids.bankAccounts) {
+      await h.prisma.$executeRaw`DELETE FROM "BankMovementAuditLink" WHERE "tenantId"=${h.tenant.id} AND "accountId"=${accountId}`;
+    }
+    await h.prisma.bankMovement.deleteMany({where:{id:{in:ids.bankMovements}}}).catch(()=>undefined);
+    await h.prisma.bankAccount.deleteMany({where:{id:{in:ids.bankAccounts}}}).catch(()=>undefined);
+    await h.prisma.ledgerEntry.deleteMany({where:{OR:[{id:{in:ids.ledgers}},{sourceId:{startsWith:RUN}}]}}).catch(()=>undefined);
+    await h.prisma.chartAccount.deleteMany({where:{tenantId:h.tenant.id,code:{in:[`${RUN}.D`,`${RUN}.C`]}}}).catch(()=>undefined);
+    await h.prisma.salesInvoice.deleteMany({where:{id:{in:ids.sales}}}).catch(()=>undefined);
+    await h.prisma.purchaseInvoice.deleteMany({where:{id:{in:ids.purchases}}}).catch(()=>undefined);
+    await h.prisma.closingPeriod.deleteMany({where:{id:{in:ids.closing}}}).catch(()=>undefined);
+    await h.close();
+  });
+
+  await prepareQaSemanticPosting(h);
+  await prepareQaManualPostingAccounts(h, [
+    { code: `${RUN}.D`, nature: 'debit' },
+    { code: `${RUN}.C`, nature: 'credit' },
+  ]);
+
+  await t.test('contabilidad: balanced draft persists, explicit post publishes it; unbalanced entry is rejected',async()=>{
+    const entry=await h.ok('/accounting/entries',{method:'POST',body:JSON.stringify({fiscalPeriod:OPEN_PERIOD,description:`${RUN} asiento balanceado`,source:'manual',lines:[{accountCode:`${RUN}.D`,accountName:'QA Débito',debit:100,credit:0},{accountCode:`${RUN}.C`,accountName:'QA Crédito',debit:0,credit:100}]})});
+    ids.ledgers.push(entry.id);
+    assert.equal(entry.fiscalPeriod,OPEN_PERIOD);
+    assert.equal(entry.posted,false,'Manual ledger must start as DRAFT');
+    assert.equal(balanced(entry.lines),true,'Ledger entry is not balanced');
+    const stored=await h.prisma.ledgerEntry.findFirst({where:{id:entry.id,tenantId:h.tenant.id},include:{lines:true}});
+    assert.ok(stored,'Ledger entry did not persist');
+    assert.equal(balanced(stored.lines),true,'Stored ledger entry is not balanced');
+    await h.status('/accounting/entries',422,{method:'POST',body:JSON.stringify({fiscalPeriod:OPEN_PERIOD,description:`${RUN} descuadrado`,source:'manual',lines:[{accountCode:'QA.D',accountName:'Débito',debit:100},{accountCode:'QA.C',accountName:'Crédito',credit:90}]})});
+
+    const beforePostTrial=await h.ok('/accounting/trial-balance');
+    assert.equal(beforePostTrial.some((row:any)=>row.accountCode===`${RUN}.D`),false,'DRAFT leaked into trial balance');
+    const posted=await h.ok(`/accounting/entries/${entry.id}/post`,{method:'POST'});
+    assert.equal(posted.posted,true);
+    assert.ok(posted.postedAt);
+    const trial=await h.ok('/accounting/trial-balance');
+    assert.ok(Array.isArray(trial)&&trial.some((row:any)=>row.accountCode===`${RUN}.D`),'Trial balance omitted posted account');
+  });
+
+);
+      await h.prisma.$executeRawUnsafe(`
+        CREATE TRIGGER "${guard}" BEFORE INSERT ON public."AuditLog"
+        FOR EACH ROW EXECUTE FUNCTION public."${guard}"()`);
+      await h.status(`/sales/${draft.id}`,500,{method:'DELETE'});
+    }finally{
+      await h.prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS "${guard}" ON public."AuditLog"`);
+      await h.prisma.$executeRawUnsafe(`DROP FUNCTION IF EXISTS public."${guard}"()`);
+    }
+    assert.equal(await h.prisma.salesInvoice.count({where:{tenantId:h.tenant.id,id:draft.id}}),1);
+    assert.equal(await h.prisma.salesInvoiceLine.count({where:{invoiceId:draft.id}}),1);
+    const where={tenantId:h.tenant.id,entity:'salesInvoice',entityId:draft.id,action:'delete-draft'};
+    assert.equal(await h.prisma.auditLog.count({where}),0);
+    await h.ok(`/sales/${draft.id}`,{method:'DELETE'});
+    assert.equal(await h.prisma.salesInvoice.count({where:{tenantId:h.tenant.id,id:draft.id}}),0);
+    const audit=await h.prisma.auditLog.findMany({where});
+    assert.equal(audit.length,1);
+    assert.equal(audit[0].userId,h.admin.id);
+  });
+
   await t.test('ventas: draft delete, issued atomic posting, cancellation reversal and idempotency',async()=>{
     const draftNo=`${RUN}-SALE-DRAFT`;
     const draft=await h.ok('/sales',{method:'POST',body:JSON.stringify({number:draftNo,fiscalPeriod:OPEN_PERIOD,status:'draft',lines:[{description:'QA draft',quantity:2,unitPrice:10,taxRate:16}]})});
@@ -89,6 +193,11 @@ test('post-merge financial workflows persist and enforce domain invariants',asyn
     assert.equal(reversal.lines.reduce((s,l)=>s+num(l.credit),0),68,'Sales reversal did not invert original debit');
     const again=await h.ok(`/sales/${sale.id}/cancel`,{method:'PATCH',body:JSON.stringify({reason:'QA idempotency'})});
     assert.equal(again.alreadyCancelled,true);assert.equal(again.reversalId,cancelled.reversalId,'Repeated cancellation created/returned another reversal');
+    for(const action of ['create','cancel']){
+      const audit=await h.prisma.auditLog.findMany({where:{tenantId:h.tenant.id,entity:'salesInvoice',entityId:sale.id,action}});
+      assert.equal(audit.length,1,'Each committed business mutation requires exactly one audit');
+      assert.equal(audit[0].userId,h.admin.id);
+    }
   });
 
   await t.test('compras: issued posting and auditable cancellation reversal',async()=>{
@@ -104,6 +213,11 @@ test('post-merge financial workflows persist and enforce domain invariants',asyn
     assert.ok(reversal);assert.equal(reversal.posted,true);assert.equal(reversal.reversalOfId,ledger.id);assert.equal(balanced(reversal.lines),true,'Purchase reversal is not balanced');
     const again=await h.ok(`/purchases/${purchase.id}/cancel`,{method:'PATCH',body:JSON.stringify({reason:'QA idempotency'})});
     assert.equal(again.alreadyCancelled,true);assert.equal(again.reversalId,cancelled.reversalId);
+    for(const action of ['create','cancel']){
+      const audit=await h.prisma.auditLog.findMany({where:{tenantId:h.tenant.id,entity:'PurchaseInvoice',entityId:purchase.id,action}});
+      assert.equal(audit.length,1,'Each committed business mutation requires exactly one audit');
+      assert.equal(audit[0].userId,h.admin.id);
+    }
   });
 
   await t.test('cierre contable: close is persistent and blocks manual, sales and purchase posting',async()=>{

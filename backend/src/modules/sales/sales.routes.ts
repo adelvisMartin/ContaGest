@@ -311,14 +311,18 @@ router.post('/', requirePermission('sales.manage'), validateBody(saleSchema), as
       });
       ledgerEntryId = ledger.id;
     }
-    return { data: { ...sale, ledgerEntryId }, resourceType: 'SalesInvoice', resourceId: sale.id };
+    const data = { ...sale, ledgerEntryId };
+    await writeAudit({
+      tenantId: ctx.tenantId, userId: requireActor(ctx), action: 'create',
+      entity: 'salesInvoice', entityId: sale.id,
+      after: JSON.parse(JSON.stringify(data)), ipAddress: ctx.ip, userAgent: ctx.userAgent
+    }, tx);
+    return { data, resourceType: 'SalesInvoice', resourceId: sale.id };
   });
 
   res.setHeader('Idempotency-Replayed', execution.replayed ? 'true' : 'false');
   if (execution.replayed) {
     await writeAudit({ tenantId: ctx.tenantId, userId: ctx.userId, action: 'idempotency.replay', entity: 'salesInvoice', entityId: (execution.data as any).id, after: { scope: 'sales.create', recordId: execution.recordId, originalRequestId: execution.originalRequestId, requestId: requestId(req) }, ipAddress: ctx.ip, userAgent: ctx.userAgent });
-  } else {
-    await writeAudit({ tenantId: ctx.tenantId, userId: ctx.userId, action: 'create', entity: 'salesInvoice', entityId: (execution.data as any).id, after: execution.data, ipAddress: ctx.ip, userAgent: ctx.userAgent });
   }
   ok(res, execution.data, execution.responseCode);
 }));
@@ -328,7 +332,6 @@ router.patch('/:id/cancel', requirePermission('sales.manage'), validateBody(canc
   const actorId = requireActor(ctx);
   const saleId = req.params.id;
   const scope = 'sales.cancel';
-  let beforeSale: any = null;
 
   const execution = await runFinancialIdempotentMutation({
     tenantId: ctx.tenantId,
@@ -349,7 +352,6 @@ router.patch('/:id/cancel', requirePermission('sales.manage'), validateBody(canc
 
     const sale = await tx.salesInvoice.findFirst({ where: { id: saleId, tenantId: ctx.tenantId }, include: { lines: true } });
     if (!sale) throw new HttpError(404, 'Venta no encontrada.');
-    beforeSale = sale;
     if (sale.status === 'draft') throw new HttpError(409, 'Los borradores se eliminan; no se anulan.');
 
     const originals = await tx.ledgerEntry.findMany({
@@ -408,34 +410,53 @@ router.patch('/:id/cancel', requirePermission('sales.manage'), validateBody(canc
       reversalId = reversal.id;
     }
     const cancelled = await tx.salesInvoice.update({ where: { id: sale.id }, data: { status: 'cancelled' }, include: { lines: true } });
-    return { data: { sale: cancelled, reversalId, reversedEntries: [original.id], alreadyCancelled: false }, resourceType: 'SalesInvoice', resourceId: sale.id };
+    const data = { sale: cancelled, reversalId, reversedEntries: [original.id], alreadyCancelled: false };
+    await writeAudit({
+      tenantId: ctx.tenantId, userId: actorId, action: 'cancel',
+      entity: 'salesInvoice', entityId: sale.id,
+      before: JSON.parse(JSON.stringify(sale)),
+      after: JSON.parse(JSON.stringify({ ...data, reason: req.body.reason || 'Anulación solicitada desde Ventas', reversalFiscalPeriod })),
+      ipAddress: ctx.ip, userAgent: ctx.userAgent
+    }, tx);
+    return { data, resourceType: 'SalesInvoice', resourceId: sale.id };
   });
 
   res.setHeader('Idempotency-Replayed', execution.replayed ? 'true' : 'false');
   if (execution.replayed) {
     await writeAudit({ tenantId: ctx.tenantId, userId: ctx.userId, action: 'idempotency.replay', entity: 'salesInvoice', entityId: saleId, after: { scope, recordId: execution.recordId, originalRequestId: execution.originalRequestId, requestId: requestId(req) }, ipAddress: ctx.ip, userAgent: ctx.userAgent });
-  } else {
-    await writeAudit({ tenantId: ctx.tenantId, userId: ctx.userId, action: 'cancel', entity: 'salesInvoice', entityId: saleId, before: beforeSale, after: { ...execution.data, reason: req.body.reason || 'Anulación solicitada desde Ventas', reversalFiscalPeriod: req.body.reversalFiscalPeriod || beforeSale?.fiscalPeriod }, ipAddress: ctx.ip, userAgent: ctx.userAgent });
   }
   ok(res, execution.data, execution.responseCode);
 }));
 
 router.delete('/:id', requirePermission('sales.manage'), asyncHandler(async (req, res) => {
   const ctx = context(req);
-  const sale = await prisma.salesInvoice.findFirst({ where: { id: req.params.id, tenantId: ctx.tenantId }, include: { lines: true } });
-  if (!sale) throw new HttpError(404, 'Venta no encontrada.');
-  if (sale.status !== 'draft') throw new HttpError(409, 'Solo se eliminan ventas en borrador. Las ventas emitidas deben anularse.');
-  const dentalLinks = await prisma.$queryRaw<Array<{ treatmentPlanId: string }>>`
-    SELECT "treatmentPlanId" FROM public."DentalFinancialLink" WHERE "tenantId"=${ctx.tenantId} AND "salesInvoiceId"=${sale.id} LIMIT 1
-  `;
-  if (dentalLinks.length) throw new HttpError(409, 'El borrador está vinculado a un plan odontológico aceptado y conserva provenance financiera; no puede eliminarse desde Ventas.');
-  const veterinaryLinks = await prisma.$queryRaw<Array<{ id: string }>>`
-    SELECT "id" FROM public."VeterinaryFinancialCase" WHERE "tenantId"=${ctx.tenantId} AND "salesInvoiceId"=${sale.id} LIMIT 1
-  `;
-  if (veterinaryLinks.length) throw new HttpError(409, 'El borrador está vinculado al flujo financiero veterinario y conserva provenance de estimación, autorización, atención y consumos; no puede eliminarse desde Ventas.');
-  await prisma.salesInvoice.delete({ where: { id: sale.id } });
-  await writeAudit({ tenantId: ctx.tenantId, userId: ctx.userId, action: 'delete-draft', entity: 'salesInvoice', entityId: sale.id, before: sale, ipAddress: ctx.ip, userAgent: ctx.userAgent });
-  ok(res, { deleted: true, id: sale.id });
+  const actorId = requireActor(ctx);
+  const result = await prisma.$transaction(async tx => {
+    const locked = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM public."SalesInvoice"
+      WHERE "tenantId"=${ctx.tenantId} AND "id"=${req.params.id}
+      FOR UPDATE
+    `;
+    if (!locked.length) throw new HttpError(404, 'Venta no encontrada.');
+    const sale = await tx.salesInvoice.findFirst({ where: { id: req.params.id, tenantId: ctx.tenantId }, include: { lines: true } });
+    if (!sale) throw new HttpError(404, 'Venta no encontrada.');
+    if (sale.status !== 'draft') throw new HttpError(409, 'Solo se eliminan ventas en borrador. Las ventas emitidas deben anularse.');
+    const dentalLinks = await tx.$queryRaw<Array<{ treatmentPlanId: string }>>`
+      SELECT "treatmentPlanId" FROM public."DentalFinancialLink" WHERE "tenantId"=${ctx.tenantId} AND "salesInvoiceId"=${sale.id} LIMIT 1
+    `;
+    if (dentalLinks.length) throw new HttpError(409, 'El borrador está vinculado a un plan odontológico aceptado y conserva provenance financiera; no puede eliminarse desde Ventas.');
+    const veterinaryLinks = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM public."VeterinaryFinancialCase" WHERE "tenantId"=${ctx.tenantId} AND "salesInvoiceId"=${sale.id} LIMIT 1
+    `;
+    if (veterinaryLinks.length) throw new HttpError(409, 'El borrador está vinculado al flujo financiero veterinario y conserva provenance de estimación, autorización, atención y consumos; no puede eliminarse desde Ventas.');
+    await tx.salesInvoice.delete({ where: { id: sale.id } });
+    await writeAudit({
+      tenantId: ctx.tenantId, userId: actorId, action: 'delete-draft', entity: 'salesInvoice', entityId: sale.id,
+      before: JSON.parse(JSON.stringify(sale)), ipAddress: ctx.ip, userAgent: ctx.userAgent
+    }, tx);
+    return { deleted: true, id: sale.id };
+  });
+  ok(res, result);
 }));
 
 export default router;
