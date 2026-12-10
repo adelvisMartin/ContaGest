@@ -81,70 +81,8 @@ test('post-merge financial workflows persist and enforce domain invariants',asyn
           END IF;
           RETURN NEW;
         END;
-        $saleauditimport test from 'node:test';
-import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import { createRealBackendHarness } from './support/real-backend-harness.ts';
-import { prepareQaSemanticPosting, prepareQaManualPostingAccounts } from './support/semantic-posting-fixture.ts';
-
-const RUN=`QA58FIN-${Date.now().toString(36).toUpperCase()}`;
-const OPEN_PERIOD='2097-07';
-const CLOSED_PERIOD='2097-08';
-
-const num=(value:any)=>Number(value||0);
-const balanced=(lines:any[])=>Math.round((lines.reduce((s,l)=>s+num(l.debit),0)-lines.reduce((s,l)=>s+num(l.credit),0))*100)/100===0;
-
-test('post-merge financial workflows persist and enforce domain invariants',async(t)=>{
-  const h=await createRealBackendHarness();
-  const ids={sales:[] as string[],purchases:[] as string[],ledgers:[] as string[],closing:[] as string[],bankAccounts:[] as string[],bankMovements:[] as string[],employees:[] as string[],payrollPeriods:[] as string[],payrollReceipts:[] as string[],audits:[] as string[]};
-  t.after(async()=>{
-    await h.prisma.auditLog.deleteMany({where:{OR:[{entityId:{in:[...ids.sales,...ids.purchases,...ids.closing,...ids.bankAccounts,...ids.bankMovements,...ids.employees,...ids.payrollPeriods,...ids.payrollReceipts]}},{after:{path:['qaRun'],equals:RUN} as any}]}}).catch(()=>undefined);
-    await h.prisma.payrollReceipt.deleteMany({where:{id:{in:ids.payrollReceipts}}}).catch(()=>undefined);
-    await h.prisma.payrollPeriod.deleteMany({where:{id:{in:ids.payrollPeriods}}}).catch(()=>undefined);
-    await h.prisma.employee.deleteMany({where:{id:{in:ids.employees}}}).catch(()=>undefined);
-    // The canonical opening-balance service writes an append-only provenance
-    // link. Delete only this run's synthetic links inside the disposable QA DB
-    // before clearing its movements and account; never use generic API deletion.
-    for (const accountId of ids.bankAccounts) {
-      await h.prisma.$executeRaw`DELETE FROM "BankMovementAuditLink" WHERE "tenantId"=${h.tenant.id} AND "accountId"=${accountId}`;
-    }
-    await h.prisma.bankMovement.deleteMany({where:{id:{in:ids.bankMovements}}}).catch(()=>undefined);
-    await h.prisma.bankAccount.deleteMany({where:{id:{in:ids.bankAccounts}}}).catch(()=>undefined);
-    await h.prisma.ledgerEntry.deleteMany({where:{OR:[{id:{in:ids.ledgers}},{sourceId:{startsWith:RUN}}]}}).catch(()=>undefined);
-    await h.prisma.chartAccount.deleteMany({where:{tenantId:h.tenant.id,code:{in:[`${RUN}.D`,`${RUN}.C`]}}}).catch(()=>undefined);
-    await h.prisma.salesInvoice.deleteMany({where:{id:{in:ids.sales}}}).catch(()=>undefined);
-    await h.prisma.purchaseInvoice.deleteMany({where:{id:{in:ids.purchases}}}).catch(()=>undefined);
-    await h.prisma.closingPeriod.deleteMany({where:{id:{in:ids.closing}}}).catch(()=>undefined);
-    await h.close();
-  });
-
-  await prepareQaSemanticPosting(h);
-  await prepareQaManualPostingAccounts(h, [
-    { code: `${RUN}.D`, nature: 'debit' },
-    { code: `${RUN}.C`, nature: 'credit' },
-  ]);
-
-  await t.test('contabilidad: balanced draft persists, explicit post publishes it; unbalanced entry is rejected',async()=>{
-    const entry=await h.ok('/accounting/entries',{method:'POST',body:JSON.stringify({fiscalPeriod:OPEN_PERIOD,description:`${RUN} asiento balanceado`,source:'manual',lines:[{accountCode:`${RUN}.D`,accountName:'QA Débito',debit:100,credit:0},{accountCode:`${RUN}.C`,accountName:'QA Crédito',debit:0,credit:100}]})});
-    ids.ledgers.push(entry.id);
-    assert.equal(entry.fiscalPeriod,OPEN_PERIOD);
-    assert.equal(entry.posted,false,'Manual ledger must start as DRAFT');
-    assert.equal(balanced(entry.lines),true,'Ledger entry is not balanced');
-    const stored=await h.prisma.ledgerEntry.findFirst({where:{id:entry.id,tenantId:h.tenant.id},include:{lines:true}});
-    assert.ok(stored,'Ledger entry did not persist');
-    assert.equal(balanced(stored.lines),true,'Stored ledger entry is not balanced');
-    await h.status('/accounting/entries',422,{method:'POST',body:JSON.stringify({fiscalPeriod:OPEN_PERIOD,description:`${RUN} descuadrado`,source:'manual',lines:[{accountCode:'QA.D',accountName:'Débito',debit:100},{accountCode:'QA.C',accountName:'Crédito',credit:90}]})});
-
-    const beforePostTrial=await h.ok('/accounting/trial-balance');
-    assert.equal(beforePostTrial.some((row:any)=>row.accountCode===`${RUN}.D`),false,'DRAFT leaked into trial balance');
-    const posted=await h.ok(`/accounting/entries/${entry.id}/post`,{method:'POST'});
-    assert.equal(posted.posted,true);
-    assert.ok(posted.postedAt);
-    const trial=await h.ok('/accounting/trial-balance');
-    assert.ok(Array.isArray(trial)&&trial.some((row:any)=>row.accountCode===`${RUN}.D`),'Trial balance omitted posted account');
-  });
-
-);
+        $saleaudit$
+      `);
       await h.prisma.$executeRawUnsafe(`
         CREATE TRIGGER "${guard}" BEFORE INSERT ON public."AuditLog"
         FOR EACH ROW EXECUTE FUNCTION public."${guard}"()`);
