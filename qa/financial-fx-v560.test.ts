@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createRealBackendHarness } from './support/real-backend-harness.ts';
 import { prepareQaSemanticPosting } from './support/semantic-posting-fixture.ts';
-import { getFxEvent } from '../backend/src/modules/currency/fx.repository.ts';
+import { getFxEvent, getFxPolicy, upsertFxPolicy } from '../backend/src/modules/currency/fx.repository.ts';
 
 const RUN = `QA560-${Date.now().toString(36).toUpperCase()}`;
 const OPEN_PERIOD = '2099-11';
@@ -51,6 +51,28 @@ test('issue #560 reconciles original and functional currency with audited FX lif
   assert.equal(policy.policyVersion, 1);
   assert.equal(policy.functionalCurrency, 'VES');
   assert.equal(policy.roundingMode, 'ROUND_HALF_UP');
+
+  await t.test('concurrent first reads never overwrite an explicitly configured functional currency',async()=>{
+    const tenant=await h.prisma.tenant.create({data:{
+      rif:`QA560-FX-${randomUUID()}`,name:'Synthetic currency initialization fixture'
+    }});
+    try {
+      await Promise.all([
+        ...Array.from({length:4},()=>getFxPolicy(tenant.id,h.prisma)),
+        upsertFxPolicy({tenantId:tenant.id,functionalCurrency:'EUR',updatedBy:h.admin.id},h.prisma),
+        ...Array.from({length:4},()=>getFxPolicy(tenant.id,h.prisma))
+      ]);
+      const configured=await getFxPolicy(tenant.id,h.prisma);
+      assert.equal(configured.functionalCurrency,'EUR');
+      assert.equal(configured.updatedBy,h.admin.id);
+      const reread=await getFxPolicy(tenant.id,h.prisma);
+      assert.equal(reread.updatedAt.toISOString(),configured.updatedAt.toISOString());
+      assert.equal(reread.functionalCurrency,'EUR');
+      assert.equal((await getFxPolicy(h.tenant.id,h.prisma)).functionalCurrency,'VES');
+    } finally {
+      await h.prisma.tenant.delete({where:{id:tenant.id}});
+    }
+  });
 
   const saleBody = {
     number: `${RUN}-SALE`,
