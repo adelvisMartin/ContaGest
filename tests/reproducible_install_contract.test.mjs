@@ -94,3 +94,14 @@ test('Prisma postinstall preserves a clean exact-SHA worktree on the canonical s
   assert.match(sync,/if \(schema !== originalSchema\) \{\s*writeFileSync\(schemaPath, schema\);/,
     'Schema generator must avoid no-op writes that invalidate exact-SHA browser gates');
 });
+
+test('GHSA-7589-6fvf-x4pw is remediated without downgrading or unpinning Prisma', () => {
+  const backendPackage=JSON.parse(readFileSync(new URL('../backend/package.json',import.meta.url),'utf8'));
+  assert.equal(rootPackage.overrides?.['@prisma/config']?.effect,'3.22.1');
+  assert.equal(lock.packages?.['node_modules/prisma']?.version,backendPackage.dependencies.prisma);
+  assert.equal(lock.packages?.['node_modules/@prisma/config']?.version,backendPackage.dependencies.prisma);
+  const effects=Object.entries(lock.packages).filter(([path])=>path.endsWith('/node_modules/effect')||path==='node_modules/effect');
+  assert.deepEqual(effects.map(([,pkg])=>pkg.version),['3.22.1']);
+  assert.equal(effects[0][1].integrity,
+    'sha512-TNoXushmPOBAjJlthF5d2QwnX2xBPEtcNJr5XKNKbRLbDvBcOYkXlYDfvGfSA0zriwLFuCll5MDtNMAdZL17PQ==');
+});
