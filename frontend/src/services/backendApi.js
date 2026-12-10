@@ -4,13 +4,15 @@ import { resolveApprovedApiBase } from './apiBaseOriginPolicy.mjs';
 const API_BASE_KEY = 'contagest_api_base_url';
 const isBrowser = typeof window !== 'undefined';
 const isNativePlatform = () => isBrowser && window.Capacitor?.isNativePlatform?.() === true;
-const isDevelopment = Boolean(import.meta?.env?.DEV);
+// Keep Vite's literal import.meta.env access so its dev module transformer injects the environment.
+const viteEnvironment = import.meta.env ?? {};
+const isDevelopment = Boolean(viteEnvironment.DEV);
 const isDevelopmentHost = isBrowser && isDevelopment && !isNativePlatform()
   && ['localhost', '127.0.0.1'].includes(window.location.hostname);
-const ENV_API_BASE = import.meta?.env?.VITE_API_BASE_URL || '';
+const ENV_API_BASE = viteEnvironment.VITE_API_BASE_URL || '';
 const CONFIGURED_API_ORIGINS = [
   ENV_API_BASE,
-  ...String(import.meta?.env?.VITE_API_ALLOWED_ORIGINS || '').split(',')
+  ...String(viteEnvironment.VITE_API_ALLOWED_ORIGINS || '').split(',')
 ];
 const SAME_ORIGIN_API_BASE = '/api/v1';
 const DEFAULT_API_BASE = (ENV_API_BASE || (isDevelopmentHost ? 'http://localhost:3030/api/v1' : SAME_ORIGIN_API_BASE)).replace(/\/$/, '');
