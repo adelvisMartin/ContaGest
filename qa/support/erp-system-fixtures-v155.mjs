@@ -38,6 +38,7 @@ function stale(value){
 
 function dataForPath(pathname){
   const p=pathname.toLowerCase();
+  if(p==='/api/v1/currency/bcv')return{rate:40.25,rateExact:'40.2500',source:'Tasa sintética QA',provider:'fixture-qa',updatedAt:now,stale:false};
   if(/patients/.test(p))return[samples.patient];
   if(/appointments/.test(p))return[samples.appointment];
   if(/clients|customers/.test(p))return[samples.client];
