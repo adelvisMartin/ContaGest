@@ -68,14 +68,32 @@ export async function getEffectiveTaxpayerProfile(
 ) {
   const tenant = await tx.tenant.findUnique({where:{id:tenantId},select:{rif:true}});
   if (!tenant) throw new HttpError(404, 'Empresa no encontrada.', {code:'TAXPAYER_TENANT_NOT_FOUND'});
-  const profiles = await tx.$queryRaw<TaxpayerProfileRow[]>(Prisma.sql`
-    SELECT * FROM public."TaxpayerProfileVersion"
-    WHERE "tenantId"=${tenantId} AND "status"='ACTIVE'
-      AND "effectiveFrom"<=${at}
-      AND ("effectiveTo" IS NULL OR "effectiveTo">${at})
+  // Keep every effective ACTIVE candidate, even with damaged provenance.
+  // Filtering by source in WHERE could mask ambiguous profiles.
+  const profiles = await tx.$queryRaw<Array<TaxpayerProfileRow & {sourceVerified:boolean}>>(Prisma.sql`
+    SELECT p.*, EXISTS (
+      SELECT 1 FROM public."FiscalLegalSource" s
+      WHERE s."tenantId"=p."tenantId" AND s."id"=p."legalSourceId"
+        AND s."status"='REVIEWED'
+        AND s."reference"=p."sourceReference"
+        AND s."contentSha256"=p."sourceContentSha256"
+    ) AS "sourceVerified"
+    FROM public."TaxpayerProfileVersion" p
+    WHERE p."tenantId"=${tenantId} AND p."status"='ACTIVE'
+      AND p."effectiveFrom"<=${at}
+      AND (p."effectiveTo" IS NULL OR p."effectiveTo">${at})
   `);
-  try {return resolveActiveTaxpayerProfile(profiles,{tenantId,rif:tenant.rif,at});}
-  catch {throw new HttpError(422,'No existe un único perfil tributario ACTIVE y verificable para esta empresa y fecha.',{code:'TAXPAYER_PROFILE_NOT_ACTIVE'});}
+  try {
+    const resolved=resolveActiveTaxpayerProfile(profiles,{tenantId,rif:tenant.rif,at});
+    if(!profiles.some(row=>row.id===resolved.id&&row.sourceVerified===true))
+      throw new Error('TAXPAYER_PROFILE_SOURCE_UNVERIFIED');
+    // Return the established profile shape, not the internal SQL check.
+    const row=profiles.find(candidate=>candidate.id===resolved.id)!;
+    const {sourceVerified,...profile}=row;
+    return profile;
+  } catch {
+    throw new HttpError(422,'No existe un único perfil tributario ACTIVE y verificable para esta empresa y fecha.',{code:'TAXPAYER_PROFILE_NOT_ACTIVE'});
+  }
 }
 
 /** Atomic, logged, per-tenant human review and distinct third-party activation. */
