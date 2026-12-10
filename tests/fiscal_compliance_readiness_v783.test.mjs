@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { buildCompliancePeriodReadiness } from '../backend/src/modules/fiscal/fiscal-compliance-readiness.ts';
 
 const original = Object.freeze({
@@ -59,4 +60,49 @@ test('#783 reject unbounded inputs and malformed calendar periods', () => {
   fail(() => buildCompliancePeriodReadiness({ ...original, fiscalDocumentCount: -1 }));
   fail(() => buildCompliancePeriodReadiness({ ...original, declarations: Array.from({ length: 201 }, (_, i) => ({...original.declarations[0], id:String(i) })) }));
   fail(() => buildCompliancePeriodReadiness({ ...original, closings: [{ module: 'iva', status: 'closed' }, { module: 'iva', status: 'open' }] }));
+});
+
+test('#1416 fiscal diagnostic never displays an obsolete period or presents an external document as certified',()=>{
+  const page=readFileSync(new URL('../frontend/src/pages/TaxesPage.jsx',import.meta.url),'utf8');
+  assert.match(page,/const request=\+\+complianceRequest\.current/);
+  assert.match(page,/if\(request!==complianceRequest\.current\)return/);
+  assert.match(page,/if\(request===complianceRequest\.current\)setComplianceLoading\(false\)/);
+  assert.match(page,/if\(report\?\.period!==period\)throw/);
+  assert.match(page,/compliance\?\.period===readinessPeriod && !complianceLoading/);
+  assert.match(page,/return \(\)=>\{complianceRequest\.current\+\+;\}/);
+  assert.match(page,/EXTERNO · NO VERIFICADO/);
+  assert.match(page,/EMITIDO INTERNAMENTE/);
+  assert.match(page,/helperText=\{!validFiscalPeriod\(readinessPeriod\)/);
+});
+
+
+test('#1416 fiscal workspace uses live permissions and does not remount itself by emitting cached fiscal state',()=>{
+  const page=readFileSync(new URL('../frontend/src/pages/TaxesPage.jsx',import.meta.url),'utf8');
+  assert.match(page,/const \[governance,setGovernance\]=useState\(\{capabilities:\{\}\}\)/);
+  assert.match(page,/const \[documents,setDocuments\]=useState\(\[\]\)/);
+  assert.doesNotMatch(page,/Store\.set\(\{fiscalGovernance:/);
+  assert.match(page,/const request=\+\+fiscalRequest\.current/);
+  assert.match(page,/if\(request!==fiscalRequest\.current\)return/);
+  assert.match(page,/setLoading\(true\);setError\(''\);setGovernance\(\{capabilities:\{\}\}\);setDocuments\(\[\]\)/);
+  assert.match(page,/if\(saving\|\|loading\|\|!governance\.capabilities\?\.manageDocuments\)return/);
+  assert.match(page,/Reintentar consulta fiscal/);
+  assert.match(page,/!loading&&!error&&!governance\.denied&&governance\.loaded/);
+  assert.match(page,/aria-busy=\{loading\}/);
+});
+
+
+test('#1416 manual fiscal document confirmation is external-only and keeps failed form input',()=>{
+  const page=readFileSync(new URL('../frontend/src/pages/TaxesPage.jsx',import.meta.url),'utf8');
+  const submit=page.slice(page.indexOf('async function submitDocument'),page.indexOf('const columns='));
+  assert.match(submit,/if\(documentSubmitting\.current\)return/);
+  assert.match(submit,/const number=form\.number\.trim\(\)/);
+  assert.match(submit,/const command=\{kind:form\.kind,number,period:form\.period,module:'fiscal',payload\}/);
+  assert.match(submit,/record\.status!=='external'\|\|record\.legalProvenance!=='UNVERIFIED_EXTERNAL'/);
+  assert.ok(submit.indexOf("record.status!=='external'")<submit.indexOf("notify('Soporte externo registrado"));
+  assert.match(submit,/record\.number!==command\.number\|\|record\.period!==command\.period\|\|record\.kind!==command\.kind/);
+  assert.match(submit,/documentSubmitting\.current=false/);
+  assert.match(page,/onSubmit=\{submitDocument\} aria-busy=\{saving\}/);
+  assert.match(page,/Registro externo no confirmado/);
+  assert.match(page,/InputProps=\{\{readOnly:true\}\}/);
+  assert.doesNotMatch(page,/label="Registro externo \(no comprobante SENIAT\)" value="fiscal" onChange=\{\(\)=>\{\}\}/);
 });
