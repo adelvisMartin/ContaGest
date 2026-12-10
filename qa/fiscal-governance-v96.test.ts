@@ -25,48 +25,17 @@ async function userWithPermissions(h:any,name:string,permissions:string[]){
 }
 
 test('issue #96 fiscal RBAC and audited state machine on real PostgreSQL',async(t)=>{
-  const h=await createRealBackendHarness({
-    approvedDatabaseNames:['contagest_fiscal_v96_e2e']
-  });
+  const h=await createRealBackendHarness();
+  // Register teardown before provisioning any fixture. The dedicated CI
+  // PostgreSQL service is destroyed after the suite; do not delete identities
+  // referenced by protected legal/fiscal evidence or relax their FK.
+  t.after(async()=>{await h.close();});
   const database=await h.prisma.$queryRaw<Array<{name:string}>>`SELECT current_database() AS name`;
   assert.equal(database[0]?.name,'contagest_fiscal_v96_e2e',
-    'Legal acceptance cleanup is allowed only on the dedicated disposable #96 database');
+    'Fiscal QA requires the dedicated disposable #96 database');
   const readOnly=await userWithPermissions(h,'reader',['fiscal.read']);
   const closer=await userWithPermissions(h,'closer',['fiscal.read','fiscal.close']);
   const tenantB=await h.prisma.tenant.create({data:{rif:`${RUN}-B`,name:`${RUN} Tenant B`,legalName:`${RUN} Tenant B`}});
-
-  t.after(async()=>{
-    // Remove signed test sessions before deleting their user profiles.
-    await h.close();
-    // FiscalDocument and AuditLog are immutable protected evidence. Never
-    // suppress failed DELETEs against them just to make fixture cleanup green.
-    // The isolated PostgreSQL service is destroyed after this test job.
-    for(const actor of [readOnly,closer]){
-      await h.prisma.licenseKey.deleteMany({where:{userId:actor.user.id}});
-      await h.prisma.userRole.deleteMany({where:{userId:actor.user.id}});
-      await h.prisma.rolePermission.deleteMany({where:{roleId:actor.role.id}});
-      await h.prisma.role.delete({where:{id:actor.role.id}});
-      // Both legal tables have FK UserProfile(id) ON DELETE CASCADE
-      // (20260809224500_v11_15_legal_acceptance_rif_lock). Do not issue
-      // separate raw SQL that alters the tested production lifecycle.
-      await h.prisma.userProfile.delete({where:{id:actor.user.id}});
-      const survivingLegal=await h.prisma.$queryRaw<Array<{count:bigint}>>`
-        SELECT COUNT(*)::bigint AS count
-        FROM public."LegalAcceptance" WHERE "tenantId"=${h.tenant.id}
-          AND "userId"=${actor.user.id}
-      `;
-      const survivingCookie=await h.prisma.$queryRaw<Array<{count:bigint}>>`
-        SELECT COUNT(*)::bigint AS count
-        FROM public."CookiePreference" WHERE "tenantId"=${h.tenant.id}
-          AND "userId"=${actor.user.id}
-      `;
-      assert.equal(survivingLegal[0]?.count,0n,'Legal acceptance FK cascade left synthetic evidence');
-      assert.equal(survivingCookie[0]?.count,0n,'Cookie preference FK cascade left synthetic evidence');
-    }
-    // Tenant B deliberately remains only until the disposable DB is dropped:
-    // deleting it could cascade into protected fiscal evidence.
-
-  });
 
   await t.test('read-only user sees periods/capabilities but cannot mutate',async()=>{
     const result=await h.ok('/fiscal/periods',{},readOnly.token);assert.equal(result.capabilities.read,true);assert.equal(result.capabilities.close,false);assert.equal(result.capabilities.reopen,false);
@@ -83,7 +52,31 @@ test('issue #96 fiscal RBAC and audited state machine on real PostgreSQL',async(
 
   await t.test('state machine rejects repeated or malformed transitions',async()=>{
     await h.status('/fiscal/reopen-period',409,fiscalMutation({period:PERIOD_A,module:'fiscal',reason:'Segundo intento inválido'}));
-    await h.ok('/fiscal/close-period',fiscalMutation({period:PERIOD_A,module:'fiscal'}));
+    const first=await h.ok(`/fiscal/close-period/evidence?period=${PERIOD_A}&module=fiscal`);
+    const commands=[fiscalMutation({period:PERIOD_A,module:'fiscal'}),fiscalMutation({period:PERIOD_A,module:'fiscal'})];
+    const attempts=await Promise.all(commands.map(command=>h.request('/fiscal/close-period',command)));
+    const winner=attempts.findIndex(result=>result.response.ok);
+    assert.ok(winner>=0,JSON.stringify(attempts.map(result=>result.payload)));
+    assert.equal(attempts.filter(result=>result.response.ok).length,1);
+    assert.equal(attempts[1-winner].response.status,409);
+    assert.equal(attempts[1-winner].payload?.details?.code,'FISCAL_INVALID_TRANSITION');
+    const second=attempts[winner].data;
+    assert.notEqual(second.evidenceId,first.id);
+    const replay=await h.request('/fiscal/close-period',commands[winner]);
+    assert.equal(replay.response.ok,true);
+    assert.equal(replay.payload?.meta?.replayed,true);
+    assert.equal(replay.data.evidenceId,second.evidenceId);
+    const latest=await h.ok(`/fiscal/close-period/evidence?period=${PERIOD_A}&module=fiscal`);
+    assert.equal(latest.id,second.evidenceId);
+    const history=await h.prisma.$queryRaw<Array<{id:string;closeRevision:number;postCloseHash:string}>>`
+      SELECT "id","closeRevision","postCloseHash" FROM public."FiscalCloseEvidence"
+      WHERE "tenantId"=${h.tenant.id} AND "period"=${PERIOD_A} AND "module"='fiscal'
+      ORDER BY "closeRevision"
+    `;
+    assert.deepEqual(history,[
+      {id:first.id,closeRevision:1,postCloseHash:first.postCloseHash},
+      {id:second.evidenceId,closeRevision:2,postCloseHash:second.postCloseHash}
+    ]);
     const again=await h.status('/fiscal/close-period',409,fiscalMutation({period:PERIOD_A,module:'fiscal'}));assert.equal(again.payload?.details?.code,'FISCAL_INVALID_TRANSITION');
     await h.status('/fiscal/reopen-period',422,fiscalMutation({period:PERIOD_A,module:'fiscal',reason:''}));
     await h.status('/fiscal/periods',422,{method:'POST',body:JSON.stringify({period:'2095-13',module:'fiscal'})});

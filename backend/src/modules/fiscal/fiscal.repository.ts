@@ -17,10 +17,12 @@ export async function lockFiscalPeriodMutation(
   if (!tenantId || !/^\d{4}-(0[1-9]|1[0-2])$/.test(period))
     throw new HttpError(422, 'Período o tenant inválido para mutación fiscal.',
       { code: 'FISCAL_PERIOD_LOCK_SCOPE_INVALID' });
-  await db.$queryRaw<Array<{ locked: unknown }>>(Prisma.sql`
+  // PostgreSQL returns void for this function. Project a supported scalar
+  // while acquiring the same transaction-scoped advisory lock.
+  await db.$queryRaw<Array<{ locked: string }>>(Prisma.sql`
     SELECT pg_advisory_xact_lock(
       hashtextextended(${'fiscal-period:'+tenantId+':'+period}, 910)
-    ) AS "locked"
+    )::text AS "locked"
   `);
 }
 
@@ -64,7 +66,7 @@ export async function createFiscalRuleVersion(input: {
     // A transaction-scoped advisory lock serializes version allocation and the
     // overlap check for one tenant/ruleKey without requiring privileged DB extensions.
     await tx.$queryRaw<Array<{ locked: unknown }>>(Prisma.sql`
-      SELECT pg_advisory_xact_lock(hashtextextended(${`${input.tenantId}:${input.ruleKey}`}, 561)) AS "locked"
+      SELECT pg_advisory_xact_lock(hashtextextended(${`${input.tenantId}:${input.ruleKey}`}, 561))::text AS "locked"
     `);
 
     const overlapping = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
@@ -181,7 +183,7 @@ export async function transitionFiscalRule(input: {
     if (input.action === 'ACTIVATE') {
       // Same advisory key as version allocation and the DB trigger.
       await tx.$queryRaw(Prisma.sql`
-        SELECT pg_advisory_xact_lock(hashtextextended(${input.tenantId + ':' + rule.ruleKey},561)) AS "locked"
+        SELECT pg_advisory_xact_lock(hashtextextended(${input.tenantId + ':' + rule.ruleKey},561))::text AS "locked"
       `);
       if (rule.supersedesId) {
         const predecessors = await tx.$queryRaw<FiscalRuleVersionRow[]>(Prisma.sql`
@@ -379,14 +381,20 @@ export async function persistCloseEvidence(db: FiscalDb, input: {
   postCloseHash: string;
   closedBy?: string | null;
 }) {
+  // The caller holds lockFiscalPeriodMutation through close and audit.
+  // Allocate the next revision without replacing any prior evidence.
   const id = randomUUID();
   await db.$executeRaw(Prisma.sql`
     INSERT INTO public."FiscalCloseEvidence" (
-      "id", "tenantId", "closingPeriodId", "period", "module", "prechecks", "postCloseReport", "postCloseHash", "closedBy"
-    ) VALUES (
-      ${id}::uuid, ${input.tenantId}, ${input.closingPeriodId}, ${input.period}, ${input.module},
-      ${JSON.stringify(input.prechecks)}::jsonb, ${JSON.stringify(input.postCloseReport)}::jsonb, ${input.postCloseHash}, ${input.closedBy || null}
+      "id", "tenantId", "closingPeriodId", "period", "module", "prechecks", "postCloseReport", "postCloseHash", "closedBy", "closeRevision"
     )
+    SELECT
+      ${id}::uuid, ${input.tenantId}, ${input.closingPeriodId}, ${input.period}, ${input.module},
+      ${JSON.stringify(input.prechecks)}::jsonb, ${JSON.stringify(input.postCloseReport)}::jsonb, ${input.postCloseHash}, ${input.closedBy || null},
+      COALESCE(MAX("closeRevision"), 0) + 1
+    FROM public."FiscalCloseEvidence"
+    WHERE "tenantId"=${input.tenantId} AND "closingPeriodId"=${input.closingPeriodId}
+      AND "period"=${input.period} AND "module"=${input.module}
   `);
   return { id, ...input };
 }
@@ -398,7 +406,7 @@ export async function getCloseEvidence(tenantId: string, period: string, module:
     SELECT "id", "period", "module", "prechecks", "postCloseReport", "postCloseHash", "closedBy", "createdAt"
     FROM public."FiscalCloseEvidence"
     WHERE "tenantId"=${tenantId} AND "period"=${period} AND "module"=${module}
-    ORDER BY "createdAt" DESC
+    ORDER BY "closeRevision" DESC, "createdAt" DESC, "id" DESC
     LIMIT 1
   `);
   return rows[0] || null;

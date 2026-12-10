@@ -48,3 +48,38 @@ test('issue #561 installs versioned fiscal rules, concurrent sequences and evide
   assert.match(adr, /concurrencia/i);
   assert.match(adr, /cierre/i);
 });
+
+test('fiscal period lock projects a Prisma-supported result without changing the lock key', async () => {
+  const repository=await read('backend/src/modules/fiscal/fiscal.repository.ts');
+  const block=repository.slice(repository.indexOf('export async function lockFiscalPeriodMutation'),repository.indexOf('export type FiscalRuleVersionRow'));
+  assert.match(block,/pg_advisory_xact_lock\(\s*hashtextextended\(\$\{'fiscal-period:'\+tenantId\+':'\+period\}, 910\)\s*\)::text AS "locked"/);
+  assert.doesNotMatch(block,/pg_advisory_unlock/);
+});
+
+
+test('all canonical fiscal advisory lock results are Prisma-compatible',async()=>{
+  const repository=await read('backend/src/modules/fiscal/fiscal.repository.ts');
+  const locks=repository.split('SELECT pg_advisory_xact_lock(').slice(1);
+  assert.equal(locks.length,3);
+  for(const lock of locks)assert.match(lock,/^[\s\S]*?\)::text AS "locked"\s*`/);
+  assert.match(repository,/hashtextextended\(\$\{\x60\$\{input\.tenantId\}:\$\{input\.ruleKey\}\x60\}, 561\)/);
+  assert.match(repository,/hashtextextended\(\$\{input\.tenantId \+ ':' \+ rule\.ruleKey\},561\)/);
+});
+
+
+test('#1414 repeated governed fiscal closes append distinct revisions',async()=>{
+  const migration=await read('backend/prisma/migrations/20261209032000_issue_1414_fiscal_close_evidence_revisions/migration.sql');
+  const repository=await read('backend/src/modules/fiscal/fiscal.repository.ts');
+  const routes=await read('backend/src/modules/fiscal/fiscal.routes.ts');
+  assert.match(migration,/ADD COLUMN "closeRevision" integer NOT NULL DEFAULT 1/);
+  assert.match(migration,/UNIQUE \("tenantId", "period", "module", "closingPeriodId", "closeRevision"\)/);
+  assert.match(migration,/DROP CONSTRAINT "FiscalCloseEvidence_period_once_key"/);
+  assert.doesNotMatch(migration,/DELETE FROM|TRUNCATE|DROP TABLE|DROP COLUMN/i);
+  const insert=repository.slice(repository.indexOf('export async function persistCloseEvidence'),repository.indexOf('export async function getCloseEvidence'));
+  assert.match(insert,/COALESCE\(MAX\("closeRevision"\), 0\) \+ 1/);
+  assert.match(insert,/WHERE "tenantId"=\$\{input\.tenantId\} AND "closingPeriodId"=\$\{input\.closingPeriodId\}/);
+  assert.doesNotMatch(insert,/ON CONFLICT|UPDATE public\."FiscalCloseEvidence"/);
+  assert.match(repository.slice(repository.indexOf('export async function getCloseEvidence')),/ORDER BY "closeRevision" DESC/);
+  const close=routes.slice(routes.indexOf("router.post('/close-period'"),routes.indexOf("router.get('/close-period/evidence'"));
+  assert.ok(close.indexOf('await lockFiscalPeriodMutation')>=0&&close.indexOf('await persistCloseEvidence')>close.indexOf('await lockFiscalPeriodMutation'));
+});

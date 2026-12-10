@@ -22,8 +22,10 @@ export async function captureTaxpayerProfileDraft(
   input:TaxpayerProfileDraftInput,context:{tenantId:string;userId:string;ip?:string;userAgent?:string}
 ){
   return prisma.$transaction(async tx=>{
-    await tx.$queryRaw(Prisma.sql`
-      SELECT pg_advisory_xact_lock(hashtextextended(${'tax-profile:'+context.tenantId},774)) AS "locked"
+    // Prisma cannot deserialize PostgreSQL void. Keep the same transaction
+    // lock and expose a supported scalar instead.
+    await tx.$queryRaw<Array<{locked:string}>>(Prisma.sql`
+      SELECT pg_advisory_xact_lock(hashtextextended(${'tax-profile:'+context.tenantId},774))::text AS "locked"
     `);
     const tenant=await tx.tenant.findUnique({where:{id:context.tenantId},select:{id:true,rif:true}});
     if(!tenant)throw new HttpError(404,'Empresa no encontrada.',{code:'TAXPAYER_TENANT_NOT_FOUND'});
