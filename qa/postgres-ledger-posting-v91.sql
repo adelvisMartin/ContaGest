@@ -51,14 +51,21 @@ BEGIN
   END;
 END $$;
 
+-- Direct deletion first hits the protected-data lifecycle guard.
+-- Require its exact denial, and verify the posted header and both lines survive.
 DO $$
 BEGIN
   BEGIN
     DELETE FROM "LedgerEntry" WHERE "id"='qa91-original-a';
     RAISE EXCEPTION 'expected_posted_delete_rejection';
-  EXCEPTION WHEN check_violation THEN
-    IF SQLERRM <> 'ledger_posted_immutable' THEN RAISE; END IF;
+  EXCEPTION WHEN insufficient_privilege THEN
+    IF SQLERRM <> 'generic delete denied for protected lifecycle entity LedgerEntry' THEN RAISE; END IF;
   END;
+  IF NOT EXISTS (
+    SELECT 1 FROM "LedgerEntry" WHERE "id"='qa91-original-a' AND "posted"=TRUE
+  ) OR (SELECT count(*) FROM "LedgerLine" WHERE "entryId"='qa91-original-a') <> 2 THEN
+    RAISE EXCEPTION 'qa91_posted_entry_changed_after_delete_rejection';
+  END IF;
 END $$;
 
 -- Lines of a posted entry are immutable in every direction.
@@ -204,14 +211,27 @@ BEGIN
   END;
 END $$;
 
--- Closed period remains a second independent DB gate.
-INSERT INTO "ClosingPeriod" ("id","tenantId","period","module","status")
-VALUES ('qa91-closed-period','qa91-tenant-a','2099-12','accounting','closed');
+-- Prepare a balanced draft while the period is still open.
 INSERT INTO "LedgerEntry" ("id","tenantId","fiscalPeriod","description","source","posted")
 VALUES ('qa91-closed-draft','qa91-tenant-a','2099-12','Closed period draft','manual',FALSE);
 INSERT INTO "LedgerLine" ("id","entryId","accountCode","accountName","debit","credit") VALUES
   ('qa91-closed-draft-d','qa91-closed-draft','1.1','Caja',5.00,0.00),
   ('qa91-closed-draft-c','qa91-closed-draft','4.1','Ingreso',0.00,5.00);
+
+-- Close the period after preparing the draft, so insertion and posting are
+-- checked independently rather than having the insert guard short-circuit.
+INSERT INTO "ClosingPeriod" ("id","tenantId","period","module","status")
+VALUES ('qa91-closed-period','qa91-tenant-a','2099-12','accounting','closed');
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO "LedgerEntry" ("id","tenantId","fiscalPeriod","description","source","posted")
+    VALUES ('qa91-closed-new','qa91-tenant-a','2099-12','Draft after close','manual',FALSE);
+    RAISE EXCEPTION 'expected_closed_period_insert_rejection';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM <> 'PERIOD_CLOSED' THEN RAISE; END IF;
+  END;
+END $$;
 DO $$
 BEGIN
   BEGIN
