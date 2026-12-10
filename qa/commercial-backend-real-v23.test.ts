@@ -103,7 +103,23 @@ test('issue #23/#30 real DB: customer → subscription → governed restriction 
     const suspended=await expectOk(base,token,`/commercial/subscriptions/${subscriptionId}/suspend`,{method:'POST',body:JSON.stringify({reasonCode:'SEC_ATTACK_ACTIVE',scope:'subscription',evidenceRef:`incident:${RUN}`,effectiveAt:new Date().toISOString()})});
     restrictionCaseId=String(suspended.case?.id||'');assert.ok(restrictionCaseId);
     assert.equal(suspended.subscription.status,'suspended');
-    assert.equal(suspended.subscription.tenants.filter((item:any)=>item.status==='active').length,2);
+    // Restriction responses return the subscription row, not the expanded
+    // commercial listing. Verify retained tenant links through both authorities.
+    const suspendedRows=await expectOk(base,token,'/commercial/subscriptions?status=suspended');
+    const persisted=suspendedRows.find((row:any)=>row.id===subscriptionId);
+    assert.ok(persisted,'Suspended subscription must remain discoverable to platform operators');
+    assert.ok(Array.isArray(persisted.tenants));
+    assert.deepEqual(persisted.tenants.filter((item:any)=>item.status==='active').map((item:any)=>item.tenantId).sort(),[tenant.id,tempTenantId].sort());
+    const blockedPayment=await expectStatus(base,token,'/commercial/payments',409,{
+      method:'POST',body:JSON.stringify({subscriptionId,amount:45,currency:'USD',method:'qa-transfer',
+        reference:`${RUN}-SECURITY-BLOCKED`,status:'paid'})
+    });
+    assert.match(JSON.stringify(blockedPayment.payload),/no puede reactivar una suspensión/i);
+    const paymentCount=await prisma.$queryRaw<Array<{count:bigint}>>`
+      SELECT COUNT(*)::bigint AS count FROM public."SubscriptionPayment"
+      WHERE "subscriptionId"=${subscriptionId} AND "reference"=${RUN+'-SECURITY-BLOCKED'}
+    `;
+    assert.equal(paymentCount[0]?.count,0n,'Security suspension must not create a payment effect');
     const cases=await expectOk(base,token,`/commercial/subscriptions/${subscriptionId}/restriction-cases`);
     assert.ok(cases.some((item:any)=>String(item.id)===restrictionCaseId&&item.reasonCode==='SEC_ATTACK_ACTIVE'&&item.status==='open'));
 
@@ -111,6 +127,10 @@ test('issue #23/#30 real DB: customer → subscription → governed restriction 
     assert.equal(reactivated.subscription.status,'active');
     assert.equal(reactivated.case.status,'resolved');
     assert.equal(String(reactivated.case.id),restrictionCaseId);
+    const activeRows=await expectOk(base,token,'/commercial/subscriptions?status=active');
+    const active=activeRows.find((row:any)=>row.id===subscriptionId);
+    assert.ok(active);
+    assert.deepEqual(active.tenants.filter((item:any)=>item.status==='active').map((item:any)=>item.tenantId).sort(),[tenant.id,tempTenantId].sort());
   });
 
   await t.test('registers a paid period, exposes 7-day renewal, earns and pays seller commission',async()=>{

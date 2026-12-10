@@ -1,5 +1,6 @@
 
 import { today } from '../utils/dom.js';
+import { encodeCsvCell } from './csv.js';
 
 const ACCOUNT_TYPES = [
   { type:'asset', label:'Activo', nature:'debit', keywords:['caja','banco','cuentas por cobrar','cliente','inventario','mercanc','iva crédito','credito fiscal','activo','anticipo'] },
@@ -212,6 +213,5 @@ export function buildFinancialStatements(state = {}, filters = {}) {
 }
 
 export function rowsToCsv(rows = [], headers = []) {
-  const escape = (value) => `"${String(value ?? '').replaceAll('"', '""')}"`;
-  return [headers.map((h) => escape(h.label)).join(','), ...rows.map((row) => headers.map((h) => escape(typeof h.value === 'function' ? h.value(row) : row[h.key])).join(','))].join('\n');
+  return [headers.map((h) => encodeCsvCell(h.label)).join(','), ...rows.map((row) => headers.map((h) => encodeCsvCell(typeof h.value === 'function' ? h.value(row) : row[h.key])).join(','))].join('\n');
 }

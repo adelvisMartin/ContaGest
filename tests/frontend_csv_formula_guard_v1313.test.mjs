@@ -60,3 +60,12 @@ test('shared CSV policy guards invisible prefixes and retains typed numeric cell
   assert.equal(neutralizeSpreadsheetFormula(-125n), '-125');
   assert.equal(neutralizeSpreadsheetFormula('-125.5'), "'-125.5");
 });
+
+test('accounting exports use the same formula guard, preserving numeric signed amounts and custom columns', async () => {
+  const { rowsToCsv } = await import('../frontend/src/services/accountingReportsService.js');
+  const rows=[{account:'\u200b=1+1',reference:'\t+SUM(A1)',amount:-125.5,note:'Texto, "normal"'}];
+  const headers=[{label:'Cuenta',key:'account'},{label:'Referencia',key:'reference'},{label:'Saldo',key:'amount'},{label:'@Nota',value:row=>row.note}];
+  const csv=rowsToCsv(rows,headers);
+  assert.equal(csv,[headers.map(h=>encodeCsvCell(h.label)).join(','),[rows[0].account,rows[0].reference,rows[0].amount,rows[0].note].map(encodeCsvCell).join(',')].join('\n'));
+  assert.equal(rowsToCsv([],[{label:'Cuenta',key:'account'}]),'"Cuenta"');
+});
