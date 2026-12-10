@@ -30,15 +30,21 @@ require_drill_db "$AMBIGUOUS_URL" "ambiguous-backfill rejection"
 ISSUE91_LIFECYCLE='backend/prisma/migrations/20260827060000_issue_91_ledger_posting_immutability/migration.sql'
 ISSUE91_PERIOD='backend/prisma/migrations/20260827060100_issue_91_ledger_period_gate/migration.sql'
 
-mapfile -t PRE91_MIGRATIONS < <(
-  find backend/prisma/migrations -mindepth 2 -maxdepth 2 -name migration.sql -print \
-    | sort \
-    | grep -v '/20260827060000_issue_91_ledger_posting_immutability/' \
-    | grep -v '/20260827060100_issue_91_ledger_period_gate/'
-)
+# Reconstruct the input to #91, not HEAD with the tested migrations removed.
+# Use the canonical migration order and stop at the exact lifecycle boundary.
+migration_paths="$(find backend/prisma/migrations -mindepth 2 -maxdepth 2 -name migration.sql -print | LC_ALL=C sort)"
+PRE91_MIGRATIONS=()
+found_lifecycle=false
+while IFS= read -r migration; do
+  if [[ "$migration" == "$ISSUE91_LIFECYCLE" ]]; then
+    found_lifecycle=true
+    break
+  fi
+  PRE91_MIGRATIONS+=("$migration")
+done <<< "$migration_paths"
 
-if [[ ${#PRE91_MIGRATIONS[@]} -eq 0 ]]; then
-  echo 'No pre-#91 migrations found.' >&2
+if [[ "$found_lifecycle" != true || ! -f "$ISSUE91_PERIOD" || ${#PRE91_MIGRATIONS[@]} -eq 0 ]]; then
+  echo 'Missing #91 migration boundary or pre-#91 prefix.' >&2
   exit 66
 fi
 
