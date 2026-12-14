@@ -27,10 +27,28 @@ test('#770 exports isolate tenant and audit each page within DB transaction',()=
 });
 
 test('#770 UI can page CSV/JSON without silent partial download',()=>{
- assert.match(service,/exportMasterPage\(type,\{format='csv',limit=500,cursor=null\}=\{\}\)/);
+ assert.match(service,/exportMasterPage\(type,\{format='csv',limit=500,cursor=null,template=false\}=\{\}\)/);
  assert.match(ui,/id:'btnExportMaster'/);
  assert.match(ui,/exportMasterPage\(type,\{format,limit:500,cursor\}\)/);
  assert.match(ui,/page\.hasMore&&pages>=100/);
  assert.match(ui,/if\(exporting\)return/);
- assert.match(ui,/finally\{[\s\S]*?button\.disabled=false/);
+ assert.match(ui,/controls\.forEach\(control=>\{control\.disabled=busy;\}\)/);
+ assert.match(ui,/finally\{\s*setExportBusy\(false\)/);
+});
+
+
+test('#1415 master XLSX uses the same tenant projection, explicit import headers and bounded transport',()=>{
+ assert.match(routes,/format: z\.enum\(\['csv','json','xlsx'\]\)/);
+ assert.match(exportRoute,/if \(template && \(format !== 'xlsx' \|\| cursor\)\)/);
+ assert.match(exportRoute,/if\(template\)\{\s*records=\[\];/);
+ assert.match(exportRoute,/buildXlsxWorkbook\(\{layout:'import',sheets:\[\{/);
+ assert.match(exportRoute,/name:type,headers:MASTER_EXPORT_COLUMNS\[type\],rows/);
+ assert.match(exportRoute,/bytes\.byteLength>2\*1024\*1024/);
+ assert.ok(exportRoute.indexOf('buildXlsxWorkbook(')<exportRoute.indexOf("action:'master.export'"));
+ assert.match(exportRoute,/Cache-Control','private, no-store'/);
+ assert.match(ui,/decodeMasterXlsxPage\(page,type\)/);
+ assert.match(ui,/if\(template&&\(page\.count!==0\|\|page\.hasMore\)\)/);
+ assert.match(ui,/page\.hasMore&&page\.nextCursor===cursor/);
+ assert.match(ui,/if\(!button\?\.isConnected\)return/);
+ assert.match(ui,/btnDownloadXlsxTemplate/);
 });

@@ -444,10 +444,15 @@ router.post('/documents/issue', requirePermission('fiscal.manage_documents'), va
   catch { throw new HttpError(422, 'El documento contiene campos fiscales reservados al servidor.',
     { code: 'FISCAL_PAYLOAD_RESERVED_FIELD' }); }
   assertPayloadSize(req.body.payload);
+  // A lost response must not allocate a second fiscal number on retry.
+  const key = normalizeIdempotencyKey(req.header('Idempotency-Key'));
+  if (!key) throw new HttpError(428, 'Idempotency-Key obligatorio para emitir documentos fiscales.', {
+    code: 'FISCAL_IDEMPOTENCY_REQUIRED',
+  });
   const execution = await runFinancialIdempotentMutation({
     tenantId: ctx.tenantId,
     scope: `fiscal.document.issue.${req.body.kind}`,
-    key: req.header('Idempotency-Key'),
+    key,
     request: req.body,
     requestId: ctx.requestId || null
   }, async (tx) => {

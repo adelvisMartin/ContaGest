@@ -175,3 +175,14 @@ html body .hf-scrollable-x { overflow-x:auto !important; overscroll-behavior-inl
   html body .hf-command-box { max-height:calc(100dvh - 64px); }
   html body .hf-command-results { max-height:calc(100dvh - 190px); }
 }
+
+
+/* Compatibility fields have one interactive owner. Hidden native bridges
+   retain their name/value for submission, but cannot receive keyboard focus. */
+html body .mui-fallback-hidden[hidden] { display:none !important; }
+
+/* Keep browser-driven focus scrolling clear of the sticky application header. */
+html { scroll-padding-block-start:calc(var(--cg-header) + 12px); }
+@media (max-width:1023px) {
+  html { scroll-padding-block-start:calc(var(--cg-header-mobile) + 12px); }
+}

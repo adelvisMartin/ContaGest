@@ -64,9 +64,20 @@ function BreadcrumbsIsland({node,state}){const items=parseJson(node.dataset.item
 function ButtonIsland({node,state}){const fallback=node.querySelector('[data-mui-button-fallback]'),label=node.dataset.muiText||fallback?.textContent?.trim()||'Acción',iconName=node.dataset.muiIcon||'',variant=node.dataset.muiVariant||'contained';return React.createElement(Theme,{state},React.createElement(CgButton,{tone:'brand',variant:variant==='outlined'?'outline':variant==='text'?'ghost':'solid',startIcon:iconName?icon(iconName):undefined,onClick:()=>fallback?.click(),sx:{whiteSpace:'nowrap'}},label));}
 
 function mount(node,marker,mountSelector,element){if(!node||node.dataset[marker]==='true')return;const target=node.querySelector(mountSelector);if(!target)return;node.dataset[marker]='true';const root=createRoot(target);root.render(element);mountedRoots.set(node,root);return root;}
-function hideLegacyLabel(node){const ownSpan=node.querySelector(':scope > span');if(ownSpan)ownSpan.classList.add('mui-fallback-hidden');node.querySelector('label')?.classList.add('mui-fallback-hidden');}
-function prepareNativeField(node,type){if(!node||node.dataset.muiNativePrepared==='true')return;const fallback=node.querySelector(type==='textarea'?'textarea':'input');if(!fallback||['hidden','file','checkbox','radio','color','range','submit','button'].includes(fallback.type))return;node.dataset.muiNativePrepared='true';fallback.dataset.wasRequired=String(fallback.required);fallback.required=false;fallback.classList.add('mui-fallback-hidden');hideLegacyLabel(node);const target=document.createElement('div');target.dataset.muiNativeMount='';node.appendChild(target);}
-function prepareSelect(node){if(!node||node.dataset.muiSelectPrepared==='true')return;const fallback=node.querySelector('select');if(!fallback)return;node.dataset.muiSelectPrepared='true';fallback.dataset.wasRequired=String(fallback.required);fallback.required=false;fallback.dataset.muiFallback='';fallback.classList.add('mui-fallback-hidden');hideLegacyLabel(node);node.dataset.muiOptions=JSON.stringify([...fallback.options].map((option)=>({value:option.value,label:option.textContent})));const target=document.createElement('div');target.dataset.muiMount='';node.appendChild(target);}
+// A replaced native control remains available to FormData and existing
+// event handlers, but must not become an invisible keyboard stop.
+function hideLegacyControl(node){
+  if(!node)return;
+  node.classList.add('mui-fallback-hidden');
+  node.hidden=true;
+  node.inert=true;
+}
+function hideLegacyLabel(node){
+  hideLegacyControl(node.querySelector(':scope > span'));
+  hideLegacyControl(node.querySelector('label'));
+}
+function prepareNativeField(node,type){if(!node||node.dataset.muiNativePrepared==='true')return;const fallback=node.querySelector(type==='textarea'?'textarea':'input');if(!fallback||['hidden','file','checkbox','radio','color','range','submit','button'].includes(fallback.type))return;node.dataset.muiNativePrepared='true';fallback.dataset.wasRequired=String(fallback.required);fallback.required=false;hideLegacyControl(fallback);hideLegacyLabel(node);const target=document.createElement('div');target.dataset.muiNativeMount='';node.appendChild(target);}
+function prepareSelect(node){if(!node||node.dataset.muiSelectPrepared==='true')return;const fallback=node.querySelector('select');if(!fallback)return;node.dataset.muiSelectPrepared='true';fallback.dataset.wasRequired=String(fallback.required);fallback.required=false;fallback.dataset.muiFallback='';hideLegacyControl(fallback);hideLegacyLabel(node);node.dataset.muiOptions=JSON.stringify([...fallback.options].map((option)=>({value:option.value,label:option.textContent})));const target=document.createElement('div');target.dataset.muiMount='';node.appendChild(target);}
 
 function promoteLegacyFields(root=document){
   root.querySelectorAll('.cg-vertical-page form,.cg-stack-form,.cg-inline-form,.cg-clinical-form').forEach((form)=>{
@@ -88,9 +99,9 @@ function mountNativeFields(ctx){
   document.querySelectorAll('[data-cgx-kit="select"]').forEach((node)=>{prepareSelect(node);if(node.dataset.muiSelectPrepared==='true')mount(node,'muiMounted','[data-mui-mount]',React.createElement(SelectIsland,{node,state:ctx.state}));});
 }
 function mountSelect(node,ctx){const root=mount(node,'muiMounted','[data-mui-mount]',React.createElement(SelectIsland,{node,state:ctx.state}));if(root)node.classList.add('mui-loading-done');}
-function mountQuickTabs(node,ctx){const root=mount(node,'muiQuicktabsMounted','[data-mui-quicktabs-mount]',React.createElement(QuickTabsIsland,{node,state:ctx.state}));if(root){node.querySelectorAll('.page-tab').forEach((item)=>item.classList.add('mui-fallback-hidden'));node.classList.add('mui-quicktabs-ready');}}
-function mountBreadcrumbs(node,ctx){const root=mount(node,'muiBreadcrumbsMounted','[data-mui-breadcrumb-mount]',React.createElement(BreadcrumbsIsland,{node,state:ctx.state}));if(root){node.querySelector('.hf-breadcrumbs-fallback')?.classList.add('mui-fallback-hidden');node.classList.add('mui-breadcrumbs-ready');}}
-function mountButton(node,ctx){const root=mount(node,'muiButtonMounted','[data-mui-button-mount]',React.createElement(ButtonIsland,{node,state:ctx.state}));if(root){node.querySelector('[data-mui-button-fallback]')?.classList.add('mui-fallback-hidden');node.classList.add('mui-button-ready');}}
+function mountQuickTabs(node,ctx){const root=mount(node,'muiQuicktabsMounted','[data-mui-quicktabs-mount]',React.createElement(QuickTabsIsland,{node,state:ctx.state}));if(root){node.querySelectorAll('.page-tab').forEach(hideLegacyControl);node.classList.add('mui-quicktabs-ready');}}
+function mountBreadcrumbs(node,ctx){const root=mount(node,'muiBreadcrumbsMounted','[data-mui-breadcrumb-mount]',React.createElement(BreadcrumbsIsland,{node,state:ctx.state}));if(root){hideLegacyControl(node.querySelector('.hf-breadcrumbs-fallback'));node.classList.add('mui-breadcrumbs-ready');}}
+function mountButton(node,ctx){const root=mount(node,'muiButtonMounted','[data-mui-button-mount]',React.createElement(ButtonIsland,{node,state:ctx.state}));if(root){hideLegacyControl(node.querySelector('[data-mui-button-fallback]'));node.classList.add('mui-button-ready');}}
 function mountToast(ctx){const node=document.getElementById('hot-toast-root');if(!node||node.dataset.hotToastMounted==='true')return;node.dataset.hotToastMounted='true';window.CG_HOT_TOAST=toast;createRoot(node).render(React.createElement(Toaster,{position:'top-right',gutter:8,toastOptions:{duration:3600,style:{borderRadius:'10px',background:'var(--cg-v-surface)',color:'var(--cg-v-text)',border:'1px solid var(--cg-v-border)',boxShadow:'var(--cg-v-shadow-2)',fontSize:11,fontWeight:600}}}));}
 
 export const MuiRuntime={mountAll(ctx={}){window.__CG_MUI__=runtime;mountToast(ctx);mountNativeFields(ctx);document.querySelectorAll('[data-mui-select-field]').forEach((node)=>mountSelect(node,ctx));document.querySelectorAll('[data-mui-button-field]').forEach((node)=>mountButton(node,ctx));document.querySelectorAll('[data-mui-quicktabs]').forEach((node)=>mountQuickTabs(node,ctx));document.querySelectorAll('[data-mui-breadcrumbs]').forEach((node)=>mountBreadcrumbs(node,ctx));}};

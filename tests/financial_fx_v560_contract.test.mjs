@@ -66,3 +66,19 @@ test('issue #560 installs one authoritative multi-currency policy and audited FX
   assert.match(adr, /original/i);
   assert.match(adr, /funcional/i);
 });
+
+
+test('#1417 default currency initialization never overwrites a configured policy',async()=>{
+  const repository=await read('backend/src/modules/currency/fx.repository.ts');
+  const start=repository.indexOf('export async function getFxPolicy(');
+  const end=repository.indexOf('export async function upsertFxPolicy(',start);
+  assert.ok(start>=0&&end>start);
+  const get=repository.slice(start,end);
+  assert.match(get,/if \(rows\[0\]\) return rows\[0\]/);
+  assert.match(get,/INSERT INTO "FinancialFxPolicy"/);
+  assert.match(get,/ON CONFLICT \("tenantId"\) DO NOTHING/);
+  assert.doesNotMatch(get,/DO UPDATE|upsertFxPolicy\(/);
+  assert.match(get,/const winner = \(await selectPolicy\(\)\)\[0\]/);
+  assert.match(get,/FX_POLICY_INITIALIZATION_CONFLICT/);
+  assert.match(repository.slice(end),/ON CONFLICT \("tenantId"\) DO UPDATE SET/);
+});

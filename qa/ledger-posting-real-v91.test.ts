@@ -52,7 +52,7 @@ test('issue #91 ledger lifecycle is immutable, reversible and tenant-scoped on r
   ]);
 
   const database = await h.prisma.$queryRaw<Array<{ name: string }>>`SELECT current_database() AS name`;
-  assert.match(database[0]?.name || '', /^contagest_ledger_v91_run_e2e$/, 'Issue #91 real test must run only on the disposable #91 clone');
+  assert.equal(database[0]?.name, 'contagest_ledger_v91_api_e2e', 'Issue #91 requires the isolated cloned API database');
 
   let manualPostedId = '';
   let manualReversalId = '';

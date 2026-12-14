@@ -54,7 +54,9 @@ jobs:
         run: node scripts/normalize-package-lock-v26.mjs
 
       - name: Regenerate lock deterministically
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+        # npm 10 drops optional native packages' libc metadata on rewrite.
+        # Keep the byte-for-byte gate and use the pinned npm 11 serializer.
+        run: npm exec --yes --package=npm@11.21.3 -- npm install --package-lock-only --ignore-scripts --no-audit --no-fund
 
       - name: Upload regenerated lock evidence
         if: always()

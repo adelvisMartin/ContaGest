@@ -45,8 +45,7 @@ export const AuthService={
     const captcha=await BackendApi.request('/auth/captcha',{noAuth:true});
     const expiresAt=captchaExpiryMillis(captcha?.expiresAt);
     if(!Number.isFinite(expiresAt)||expiresAt<=Date.now())throw new Error('La verificación recibida ya expiró. Genera un nuevo reto.');
-    if(typeof window!=='undefined'&&captcha?.token)window.dispatchEvent(new CustomEvent('cg:captcha-challenge',{detail:{expiresAt}}));
-    return captcha;
+    return {...captcha,expiresAt};
   },
   async login({email,password,tenantRif='00000000',captchaToken='',captchaAnswer='',licenseKey='',deviceId='',deviceLabel='',accessMode,mode='api'}){
     if(mode==='demo'){

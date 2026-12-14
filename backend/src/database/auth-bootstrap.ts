@@ -89,18 +89,31 @@ export async function registerTenantBootstrap(
   input: RegistrationBootstrapInput,
   db: BootstrapDb = prisma
 ): Promise<RegistrationBootstrapResult> {
-  const rows = await db.$queryRaw<IdentityBootstrapRow[]>`
-    SELECT "tenant_id", "user_profile_id"
-    FROM private.contagest_bootstrap_register_tenant(
-      ${input.tenantRif},
-      ${input.tenantName},
-      ${input.legalName || input.tenantName},
-      ${input.plan},
-      ${input.email},
-      ${input.fullName},
-      ${input.passwordHash}
-    )
-  `;
+  let rows: IdentityBootstrapRow[];
+  try {
+    rows = await db.$queryRaw<IdentityBootstrapRow[]>`
+      SELECT "tenant_id", "user_profile_id"
+      FROM private.contagest_bootstrap_register_tenant(
+        ${input.tenantRif},
+        ${input.tenantName},
+        ${input.legalName || input.tenantName},
+        ${input.plan},
+        ${input.email},
+        ${input.fullName},
+        ${input.passwordHash}
+      )
+    `;
+  } catch (error: unknown) {
+    // The registration RPC normalizes uniqueness failures to SQLSTATE 23505.
+    // Prisma may redact its message; translate only at this RPC boundary.
+    if (error && typeof error === 'object') {
+      const failure = error as { code?: unknown; meta?: { code?: unknown } };
+      if (failure.code === 'P2010' && failure.meta?.code === '23505') {
+        throw new Error('CONTAGEST_BOOTSTRAP_REGISTRATION_CONFLICT', { cause: error });
+      }
+    }
+    throw error;
+  }
   const row = rows[0];
   if (!row) throw new Error('CONTAGEST_BOOTSTRAP_REGISTRATION_EMPTY');
   return { tenantId: row.tenant_id, userProfileId: row.user_profile_id };

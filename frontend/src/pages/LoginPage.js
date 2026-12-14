@@ -1,4 +1,5 @@
 import { AuthService } from '../services/authService.js';
+import { setCaptchaReady, captchaUsable } from '../services/loginEnhancer.js';
 import { BackendApi } from '../services/backendApi.js';
 import { LegalService } from '../services/legalService.js';
 import { Button } from '../components/ui/index.js';
@@ -18,7 +19,7 @@ function captchaBlock(id){
   return `<section class="login-captcha" data-captcha-box="${id}" aria-labelledby="captchaTitle-${id}" aria-busy="true">
     <input type="hidden" name="captchaToken" data-captcha-token>
     <header class="login-captcha-head"><span class="login-captcha-icon"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i></span><div><strong id="captchaTitle-${id}">Verificación humana</strong><small>Reto temporal protegido</small></div><button type="button" class="login-captcha-refresh" data-captcha-refresh aria-label="Generar nuevo reto" title="Generar nuevo reto"><i class="fa-solid fa-rotate" aria-hidden="true"></i></button></header>
-    <div class="login-captcha-body"><div class="login-captcha-question"><small>Resuelve</small><strong data-captcha-question aria-live="polite">cargando…</strong></div><label class="login-captcha-answer"><span>Resultado</span><input name="captchaAnswer" type="text" inputmode="numeric" autocomplete="off" pattern="-?[0-9]+" placeholder="Resultado" required disabled></label></div>
+    <div class="login-captcha-body"><div class="login-captcha-question"><small>Resuelve</small><strong data-captcha-question aria-live="polite">cargando…</strong></div><label class="login-captcha-answer"><span>Resultado</span><input id="login-captchaAnswer" name="captchaAnswer" type="text" inputmode="numeric" autocomplete="off" pattern="-?[0-9]+" placeholder="Resultado" required disabled></label></div>
     <footer><span><i class="fa-solid fa-lock" aria-hidden="true"></i><span>Reto firmado</span></span><span data-captcha-expiry>Preparando verificación…</span></footer>
   </section>`;
 }
@@ -64,7 +65,7 @@ export const LoginPage={
           <details class="login-license-details"><summary><span><i class="fa-solid fa-key" aria-hidden="true"></i><span>Acceso con licencia comercial</span></span><small>Opcional</small></summary><div class="login-license-body">${input({name:'licenseKey',label:'Clave de licencia',type:'password',required:false,placeholder:'CGVE-…',autocomplete:'off'})}<p><i class="fa-solid fa-building-shield" aria-hidden="true"></i><span>La licencia se valida contra empresa, usuario y dispositivo.</span></p></div></details>
           ${captchaBlock('login')}
           <div class="login-form-status" aria-live="polite" data-login-status></div>
-          ${Button({id:'btnLoginSubmit',label:'Entrar a ContaGest',iconName:'fa-arrow-right-to-bracket',variant:'primary',type:'submit',className:'w-full login-submit'})}
+          ${Button({id:'btnLoginSubmit',label:'Entrar a ContaGest',iconName:'fa-arrow-right-to-bracket',variant:'primary',type:'submit',className:'w-full login-submit',attrs:'disabled aria-disabled="true"'})}
         </form>
         <div class="login-privacy"><i class="fa-solid fa-lock" aria-hidden="true"></i><span>Sesión cifrada, permisos por rol y aislamiento por empresa.</span>${Button({id:'btnOpenLegalPolicies',label:'Legal y privacidad',iconName:'fa-scale-balanced',variant:'secondary',type:'button'})}<a class="button button--secondary" data-hipico-entry href="${safe(hipicoEntryUrl())}"><i class="fa-solid fa-horse-head" aria-hidden="true"></i><span>Abrir Control Hípico</span></a></div>
       </section>
@@ -73,17 +74,12 @@ export const LoginPage={
     </main>`;
   },
   mount(state,{Store,Toast,navigate,SupabaseSyncService,AccessControlService}){
-    const setStatus=(message='',tone='')=>{const node=document.querySelector('[data-login-status]');if(node){node.textContent=message;node.dataset.tone=tone;}};
-    const setCaptchaReady=(form,ready)=>{
-      if(!form)return;
-      form.dataset.captchaReady=ready?'true':'false';
-      const submit=form.querySelector('#btnLoginSubmit,[type="submit"]');
-      const answer=form.querySelector('[name="captchaAnswer"]');
-      if(ready){answer?.removeAttribute('disabled');submit?.removeAttribute('disabled');submit?.setAttribute('aria-disabled','false');}
-      else{answer?.setAttribute('disabled','disabled');submit?.setAttribute('disabled','disabled');submit?.setAttribute('aria-disabled','true');}
-    };
+    const loginForm=document.getElementById('loginForm');
+    const setStatus=(message='',tone='')=>{const node=loginForm?.querySelector('[data-login-status]');if(node&&loginForm.isConnected){node.textContent=message;node.dataset.tone=tone;}};
     const loadCaptcha=async(form)=>{
-      if(!form)return false;
+      if(!form?.isConnected||form.dataset.captchaLoading==='true'||form.dataset.loginSubmitting==='true')return false;
+      form.dataset.captchaLoading='true';
+      delete form.dataset.captchaExpiresAt;
       const question=form.querySelector('[data-captcha-question]');
       const token=form.querySelector('[data-captcha-token]');
       const answer=form.querySelector('[name="captchaAnswer"]');
@@ -91,27 +87,36 @@ export const LoginPage={
       const box=form.querySelector('[data-captcha-box]');
       const refresh=form.querySelector('[data-captcha-refresh]');
       setCaptchaReady(form,false);
+      if(token)token.value='';
+      if(answer)answer.value='';
       box?.classList.add('is-loading');box?.setAttribute('aria-busy','true');refresh?.setAttribute('disabled','disabled');
       if(question)question.textContent='cargando…';
       if(expiry)expiry.textContent='Preparando verificación…';
       try{
         if(staticPagesApiUnavailable())throw new Error('STATIC_PAGES_API_UNCONFIGURED');
         const captcha=await AuthService.captcha();
-        if(!captcha?.token||!captcha?.question||!captcha?.expiresAt)throw new Error('La verificación devolvió una respuesta incompleta.');
+        if(!form.isConnected)return false;
+        if(!captcha?.token||!captcha?.question||!Number.isFinite(captcha.expiresAt)||captcha.expiresAt<=Date.now())throw new Error('La verificación devolvió una respuesta incompleta.');
         if(question){question.textContent=`${captcha.question} = ?`;question.setAttribute('aria-label',captcha.prompt||captcha.question);}
         if(token)token.value=captcha.token;
         if(answer)answer.value='';
         if(expiry)expiry.textContent=`Válido hasta ${new Date(captcha.expiresAt).toLocaleTimeString('es-VE',{hour:'2-digit',minute:'2-digit'})}`;
         box?.classList.remove('is-error');
+        // Expiry belongs to this exact mounted form, not whichever form is current
+        // when a network response happens to arrive.
+        window.dispatchEvent(new CustomEvent('cg:captcha-challenge',{detail:{form,expiresAt:captcha.expiresAt}}));
+        if(Number(form.dataset.captchaExpiresAt||0)<=Date.now())throw new Error('La verificación recibida ya expiró. Genera un nuevo reto.');
         setStatus('','');setCaptchaReady(form,true);return true;
       }catch(error){
+        if(!form.isConnected)return false;
+        delete form.dataset.captchaExpiresAt;
         if(question)question.textContent='No se pudo cargar el reto';
         if(token)token.value='';
         if(answer)answer.value='';
         if(expiry)expiry.textContent='Servicio no disponible';
         box?.classList.add('is-error');
         setStatus(friendlyCaptchaError(error),'error');setCaptchaReady(form,false);return false;
-      }finally{box?.classList.remove('is-loading');box?.setAttribute('aria-busy','false');refresh?.removeAttribute('disabled');}
+      }finally{delete form.dataset.captchaLoading;if(form.isConnected){box?.classList.remove('is-loading');box?.setAttribute('aria-busy','false');refresh?.removeAttribute('disabled');}}
     };
     const setSessionState=(session)=>{
       const experience=session.experienceProfile||null;
@@ -127,15 +132,41 @@ export const LoginPage={
       const target=requested&&requested!=='login'&&AccessControlService.canAccessRoute(Store.get(),requested)?requested:landing;
       navigate(AccessControlService.canAccessRoute(Store.get(),target)?target:'dashboard');
     };
-    const loginForm=document.getElementById('loginForm');setCaptchaReady(loginForm,false);loadCaptcha(loginForm);
+    setCaptchaReady(loginForm,false);void loadCaptcha(loginForm);
     document.getElementById('btnOpenLegalPolicies')?.addEventListener('click',async()=>{const button=document.getElementById('btnOpenLegalPolicies');button?.setAttribute('disabled','disabled');try{const catalog=await LegalService.publicCatalog();document.querySelector('[data-public-legal-dialog]')?.remove();document.body.insertAdjacentHTML('beforeend',publicLegalDialog(catalog));const dialog=document.querySelector('[data-public-legal-dialog]');const close=()=>dialog?.remove();document.getElementById('btnClosePublicLegal')?.addEventListener('click',close);dialog?.addEventListener('click',(event)=>{if(event.target===dialog)close();});document.getElementById('btnClosePublicLegal')?.focus();}catch(error){Toast.show(error.message||'No se pudieron consultar las políticas vigentes.','error');}finally{button?.removeAttribute('disabled');}});
     document.querySelectorAll('[data-captcha-refresh]').forEach((button)=>button.addEventListener('click',()=>loadCaptcha(button.closest('form'))));
     loginForm?.addEventListener('submit',async(event)=>{
       event.preventDefault();const form=event.currentTarget;
-      if(form.dataset.captchaReady!=='true'||!form.querySelector('[data-captcha-token]')?.value){setStatus('Completa una verificación humana válida antes de iniciar sesión.','error');setCaptchaReady(form,false);return;}
+      if(form.dataset.loginSubmitting==='true')return;
+      if(!captchaUsable(form)){setStatus('Completa una verificación humana válida antes de iniciar sesión.','error');setCaptchaReady(form,false);return;}
       if(!form.reportValidity())return;
-      const data=Object.fromEntries(new FormData(form));const submit=form.querySelector('#btnLoginSubmit,[type="submit"]');submit?.setAttribute('disabled','disabled');setStatus('Verificando credenciales y empresa…','loading');
-      try{const result=await AuthService.login({...data,mode:'api'});if(result.mfaRequired){Store.set({pendingMfa:result});Toast.show('Contraseña correcta. Completa la tarjeta de coordenadas.','info');return;}await finish(result);}catch(error){setStatus(error.message||'No se pudo iniciar sesión.','error');Toast.show(error.message||'No se pudo iniciar sesión.','error');if(Number(error?.status)!==423)await loadCaptcha(form);}finally{if(form.dataset.captchaReady==='true')submit?.removeAttribute('disabled');}
+      const data=Object.fromEntries(new FormData(form));
+      form.dataset.loginSubmitting='true';
+      const refresh=form.querySelector('[data-captcha-refresh]');
+      refresh?.setAttribute('disabled','disabled');
+      setCaptchaReady(form,true);
+      setStatus('Verificando credenciales y empresa…','loading');
+      let refreshAfterFailure=false;
+      try{
+        const result=await AuthService.login({...data,mode:'api'});
+        if(result.mfaRequired){Store.set({pendingMfa:result});Toast.show('Contraseña correcta. Completa la tarjeta de coordenadas.','info');return;}
+        await finish(result);
+      }catch(error){
+        setStatus(error.message||'No se pudo iniciar sesión.','error');Toast.show(error.message||'No se pudo iniciar sesión.','error');
+        // The challenge may have been consumed even if the response was lost.
+        // Never make the previously submitted token usable again.
+        refreshAfterFailure=Number(error?.status)!==423;
+      }finally{
+        delete form.dataset.loginSubmitting;
+        if(form.isConnected){
+          delete form.dataset.captchaExpiresAt;
+          const token=form.querySelector('[data-captcha-token]');
+          if(token)token.value='';
+          setCaptchaReady(form,false);
+          refresh?.removeAttribute('disabled');
+          if(refreshAfterFailure)await loadCaptcha(form);
+        }
+      }
     });
     document.getElementById('coordinateChallengeForm')?.addEventListener('submit',async(event)=>{event.preventDefault();const form=event.currentTarget;const answers=Object.fromEntries([...form.querySelectorAll('[name^="coordinate_"]')].map((input)=>[input.name.replace('coordinate_',''),input.value]));const submit=form.querySelector('[type="submit"]');submit?.setAttribute('disabled','disabled');try{await finish(await AuthService.completeCoordinateLogin(form.challengeId.value,answers));}catch(error){Toast.show(error.message,'error');submit?.removeAttribute('disabled');}});
     document.getElementById('btnCancelCoordinates')?.addEventListener('click',()=>Store.set({pendingMfa:null}));

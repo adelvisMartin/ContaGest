@@ -56,10 +56,150 @@ window.addEventListener('cg:navigate',(event)=>{const route=event.detail?.route;
 UrlStateService.bootstrap({Store,routes:Object.keys(pageRegistry)});
 function normalizeVisuals(route,state){document.body.dataset.activeRoute=route||'dashboard';document.body.dataset.route=route||'dashboard';document.body.dataset.role=String(state.profile?.role||'guest').toLowerCase();document.body.dataset.businessMode=state.settings?.businessMode||'admin';document.body.dataset.licensed=state.activeLicense?'true':'false';document.getElementById('pages')?.setAttribute('data-rendered-route',route||'dashboard');document.querySelectorAll('.hf-content > section, main > section').forEach((n)=>{n.classList.add('cgx-module-standard');n.dataset.enterpriseRoute=route||'dashboard';});document.querySelectorAll('.surface,.panel-soft,.ds-card,.cgv-card,.cg-enterprise-card').forEach((n)=>n.classList.add('cgx-surface-normalized'));document.querySelectorAll('.table-wrap,.pl-table-wrap,.ds-table-wrap,.cgv-table-shell').forEach((n)=>n.classList.add('cgx-table-normalized'));document.querySelectorAll('form').forEach((f)=>{if(!f.closest('.hf-topbar')&&!f.closest('.hf-sidebar'))f.classList.add('cgx-form-normalized');});}
 function enhanceTables(){document.querySelectorAll('.table-wrap,.pl-table-wrap,.ds-table-wrap,.cgv-table-shell').forEach((wrap)=>{const table=wrap.querySelector('table');if(table&&table.scrollWidth>wrap.clientWidth+8)wrap.classList.add('hf-scrollable-x');});}
-function bindSidebar(){const sidebar=document.getElementById('sidebar'),backdrop=document.getElementById('sidebarBackdrop'),toggle=document.getElementById('btnOpenSidebar'),mobile=()=>matchMedia('(max-width:1023px)').matches;const apply=(collapsed)=>{const m=mobile();sidebar?.classList.toggle('is-collapsed',collapsed);sidebar?.classList.toggle('-translate-x-full',collapsed);sidebar?.classList.toggle('translate-x-0',!collapsed);document.body.classList.toggle('cg-sidebar-collapsed',collapsed);document.body.classList.toggle('cg-menu-open',m&&!collapsed);backdrop?.classList.toggle('hidden',!m||collapsed);toggle?.setAttribute('aria-expanded',String(!collapsed));toggle?.setAttribute('aria-label',collapsed?'Abrir menú':'Menú abierto');toggle?.setAttribute('title',collapsed?'Abrir menú':'Menú abierto');};const persist=(v)=>{if(!mobile())Store.set({settings:{...Store.get().settings,sidebarCollapsed:v}});};const close=(save=true)=>{apply(true);if(save)persist(true);},open=(save=true)=>{apply(false);if(save)persist(false);};const currentRoute=String(Store.get().route||'dashboard'),renderedRoute=String(document.body.dataset.route||'');const preserveMobileOpen=mobile()&&document.body.classList.contains('cg-menu-open')&&renderedRoute===currentRoute;apply(mobile()?!preserveMobileOpen:Boolean(Store.get().settings?.sidebarCollapsed));toggle?.addEventListener('click',()=>sidebar?.classList.contains('is-collapsed')||document.body.classList.contains('cg-sidebar-collapsed')?open():close());document.getElementById('btnCloseSidebar')?.addEventListener('click',()=>close());backdrop?.addEventListener('click',()=>close(false));}
-function bindPalette(){const layer=document.getElementById('commandPalette'),input=document.getElementById('commandSearchInput'),items=()=>[...document.querySelectorAll('[data-command-route]')];const filter=()=>{const term=String(input?.value||'').trim().toLowerCase();let visible=0;items().forEach((i)=>{const match=!term||String(i.dataset.commandKeywords||i.textContent||'').toLowerCase().includes(term);i.classList.toggle('hidden',!match);if(match)visible++;});document.getElementById('commandResults')?.classList.toggle('is-empty',visible===0);};const open=()=>{layer?.classList.remove('hidden');document.body.classList.add('cg-command-open');filter();setTimeout(()=>input?.focus(),25);},close=()=>{layer?.classList.add('hidden');document.body.classList.remove('cg-command-open');if(input)input.value='';filter();};window.__cgOpenCommandPalette=open;window.__cgCloseCommandPalette=close;document.getElementById('btnCommandPalette')?.addEventListener('click',open);input?.addEventListener('input',filter);items().forEach((i)=>i.addEventListener('click',close));document.querySelectorAll('[data-command-close]').forEach((n)=>n.addEventListener('click',close));}
+let sidebarBindings;
+function bindSidebar(){
+  sidebarBindings?.abort();
+  sidebarBindings=new AbortController();
+  const signal=sidebarBindings.signal;
+  const sidebar=document.getElementById('sidebar');
+  const backdrop=document.getElementById('sidebarBackdrop');
+  const toggle=document.getElementById('btnOpenSidebar');
+  const closeButton=document.getElementById('btnCloseSidebar');
+  const main=document.querySelector('.hf-main.hf-app-main');
+  if(!sidebar||!toggle||!main){
+    document.body.classList.remove('cg-menu-open','cg-sidebar-collapsed');
+    return;
+  }
+  const media=matchMedia('(max-width:1023px)');
+  const mobile=()=>media.matches;
+  const apply=(collapsed)=>{
+    const m=mobile();
+    sidebar.classList.toggle('is-collapsed',collapsed);
+    sidebar.classList.toggle('-translate-x-full',collapsed);
+    sidebar.classList.toggle('translate-x-0',!collapsed);
+    // Desktop collapse is an icon rail, not a hidden menu. Only the mobile
+    // offscreen drawer is inert; when open, background controls cannot take focus.
+    sidebar.inert=m&&collapsed;
+    main.inert=m&&!collapsed;
+    document.body.classList.toggle('cg-sidebar-collapsed',collapsed);
+    document.body.classList.toggle('cg-menu-open',m&&!collapsed);
+    backdrop?.classList.toggle('hidden',!m||collapsed);
+    toggle.setAttribute('aria-controls','sidebar');
+    toggle.setAttribute('aria-expanded',String(!collapsed));
+    toggle.setAttribute('aria-label',collapsed?'Abrir menú':'Menú abierto');
+    toggle.setAttribute('title',collapsed?'Abrir menú':'Menú abierto');
+  };
+  const persist=(value)=>{
+    if(!mobile())Store.set({settings:{...Store.get().settings,sidebarCollapsed:value}});
+  };
+  const close=(save=true)=>{
+    apply(true);
+    if(mobile())toggle.focus({preventScroll:true});
+    if(save)persist(true);
+  };
+  const open=(save=true)=>{
+    apply(false);
+    if(mobile())closeButton?.focus({preventScroll:true});
+    if(save)persist(false);
+  };
+  const currentRoute=String(Store.get().route||'dashboard');
+  const renderedRoute=String(document.body.dataset.route||'');
+  const preserveMobileOpen=mobile()&&document.body.classList.contains('cg-menu-open')&&renderedRoute===currentRoute;
+  apply(mobile()?!preserveMobileOpen:Boolean(Store.get().settings?.sidebarCollapsed));
+  toggle.addEventListener('click',()=>sidebar.classList.contains('is-collapsed')?open():close(),{signal});
+  closeButton?.addEventListener('click',()=>close(),{signal});
+  backdrop?.addEventListener('click',()=>close(false),{signal});
+  document.addEventListener('keydown',(event)=>{
+    if(event.key==='Escape'&&mobile()&&!sidebar.classList.contains('is-collapsed')){
+      event.preventDefault();
+      close(false);
+    }
+  },{signal});
+  media.addEventListener('change',()=>{
+    const focusInSidebar=sidebar.contains(document.activeElement);
+    apply(mobile()||Boolean(Store.get().settings?.sidebarCollapsed));
+    if(mobile()&&focusInSidebar)toggle.focus({preventScroll:true});
+  },{signal});
+}
+function bindPalette(){
+  const layer=document.getElementById('commandPalette');
+  const input=document.getElementById('commandSearchInput');
+  const trigger=document.getElementById('btnCommandPalette');
+  if(!layer||!input||!trigger){
+    document.body.classList.remove('cg-command-open');
+    window.__cgOpenCommandPalette=undefined;
+    window.__cgCloseCommandPalette=undefined;
+    return;
+  }
+  const box=layer.querySelector('.hf-command-box');
+  const items=()=>[...layer.querySelectorAll('[data-command-route]')];
+  const background=new Map();
+  let opener=null;
+  const filter=()=>{
+    const term=input.value.trim().toLowerCase();
+    let visible=0;
+    for(const item of items()){
+      const match=!term||String(item.dataset.commandKeywords||item.textContent||'').toLowerCase().includes(term);
+      item.classList.toggle('hidden',!match);
+      if(match)visible++;
+    }
+    layer.querySelector('#commandResults')?.classList.toggle('is-empty',visible===0);
+  };
+  const open=()=>{
+    // Do not open a second modal on top of the mobile navigation drawer.
+    if(!layer.isConnected||!layer.classList.contains('hidden')||trigger.closest('[inert]'))return;
+    opener=document.activeElement instanceof HTMLElement?document.activeElement:trigger;
+    // Isolate siblings at every ancestor level, without hiding the dialog itself.
+    for(let node=layer;node.parentElement&&node.parentElement!==document.body;node=node.parentElement){
+      for(const sibling of node.parentElement.children){
+        if(sibling!==node&&sibling instanceof HTMLElement){
+          background.set(sibling,sibling.inert);
+          sibling.inert=true;
+        }
+      }
+    }
+    layer.classList.remove('hidden');
+    document.body.classList.add('cg-command-open');
+    filter();
+    input.focus();
+  };
+  const close=()=>{
+    if(layer.classList.contains('hidden'))return;
+    layer.classList.add('hidden');
+    document.body.classList.remove('cg-command-open');
+    for(const [node,previous] of background)node.inert=previous;
+    background.clear();
+    input.value='';
+    filter();
+    const target=opener?.isConnected&&!opener.closest('[inert]')?opener:trigger;
+    if(target.isConnected&&!target.closest('[inert]'))target.focus({preventScroll:true});
+    opener=null;
+  };
+  // A shell remount invalidates the old modal. Do not leave its body lock behind.
+  document.body.classList.remove('cg-command-open');
+  window.__cgOpenCommandPalette=open;
+  window.__cgCloseCommandPalette=close;
+  trigger.addEventListener('click',open);
+  input.addEventListener('input',filter);
+  items().forEach(item=>item.addEventListener('click',close));
+  layer.querySelectorAll('[data-command-close]').forEach(node=>node.addEventListener('click',close));
+  layer.addEventListener('keydown',event=>{
+    if(event.key==='Escape'){
+      event.preventDefault();
+      close();
+      return;
+    }
+    if(event.key!=='Tab')return;
+    const focusable=[...box.querySelectorAll('button:not([disabled]),input:not([disabled]),a[href],[tabindex]:not([tabindex="-1"])')]
+      .filter(node=>!node.closest('[inert],.hidden')&&node.getClientRects().length>0);
+    if(!focusable.length){event.preventDefault();return;}
+    const first=focusable[0],last=focusable[focusable.length-1];
+    if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}
+    else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}
+  });
+}
 function bindUserMenu(){const avatar=document.getElementById('btnUserMenu'),panel=document.getElementById('userMenuPanel'),close=()=>{panel?.classList.add('hidden');avatar?.setAttribute('aria-expanded','false');};avatar?.addEventListener('click',(e)=>{e.preventDefault();e.stopPropagation();panel?.classList.toggle('hidden');avatar?.setAttribute('aria-expanded',String(!panel?.classList.contains('hidden')));});if(!outsideUserMenu){outsideUserMenu=true;document.addEventListener('click',(e)=>{const p=document.getElementById('userMenuPanel'),a=document.getElementById('btnUserMenu');if(!p||p.classList.contains('hidden')||(e.target instanceof Node&&(p.contains(e.target)||a?.contains(e.target))))return;p.classList.add('hidden');a?.setAttribute('aria-expanded','false');});}document.querySelectorAll('[data-user-action]').forEach((b)=>b.addEventListener('click',(e)=>{e.preventDefault();const action=b.dataset.userAction;if(action==='profile')navigate('profile');if(action==='settings')navigate('configuracion');if(action==='support')navigate('soporte');if(action==='logout'){const logout=AuthService.logout();UrlStateService.navigate('login',{}, {replace:true});logout.then(()=>Toast.show('Sesión cerrada.','success'),(error)=>Toast.show(error?.code==='AUTH_REMOTE_LOGOUT_UNCONFIRMED'?'Sesión local cerrada, pero no se confirmó la revocación en el servidor.':'No se pudo borrar toda la información offline. Cierra otras pestañas y vuelve a intentarlo.','warning'));}close();}));const input=document.getElementById('avatarFileInput');document.getElementById('btnAvatarUpload')?.addEventListener('click',(e)=>{e.stopPropagation();input?.click();});input?.addEventListener('change',(e)=>{const file=e.target.files?.[0];if(!file)return;if(!file.type.startsWith('image/')||file.size>2*1024*1024)return Toast.show('Selecciona una imagen válida menor de 2 MB.','warning');const reader=new FileReader();reader.onload=()=>Store.set({profile:{...Store.get().profile,avatarDataUrl:String(reader.result||'')}});reader.readAsDataURL(file);close();});}
-function bindLayout(){bindSidebar();document.querySelectorAll('[data-quick-scroll]').forEach((b)=>b.addEventListener('click',()=>{const bar=document.getElementById('quickTabs'),dir=b.dataset.quickScroll==='left'?-1:1;bar?.scrollBy({left:dir*Math.min(420,Math.max(260,bar.clientWidth*.65)),behavior:'smooth'});}));document.querySelectorAll('.hf-app-brand,.hf-header-brand,.login-brand').forEach((brand)=>{const go=()=>navigate(AuthService.isAuthenticated()?experienceHome(Store.get()):'login');brand.addEventListener('click',go);brand.addEventListener('keydown',(e)=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go();}});});const set=(key,value)=>Store.set({settings:{...Store.get().settings,[key]:value}});[['businessModeSelector','businessMode'],['langSelector','lang'],['userMenuLang','lang'],['userMenuTheme','theme'],['userReportCurrency','reportCurrency'],['userSupportWidget','supportWidget']].forEach(([id,key])=>document.getElementById(id)?.addEventListener('change',(e)=>set(key,e.target.value)));document.getElementById('btnTema')?.addEventListener('click',()=>{const order=THEME_OPTIONS.map((i)=>i.key),current=Store.get().settings?.theme;set('theme',order[(order.indexOf(current)+1)%order.length]||'light');});document.getElementById('btnActualizarTasaTop')?.addEventListener('click',async()=>{try{Toast.show('Consultando tasa BCV…','info');Store.set({bcv:await BcvService.fetchRate()});Toast.show('Tasa BCV actualizada.','success');}catch(e){Toast.show(e.message,'warning');}});bindPalette();bindUserMenu();if(!globalKeys){globalKeys=true;window.addEventListener('keydown',(e)=>{if((e.ctrlKey||e.metaKey)&&String(e.key).toLowerCase()==='k'){e.preventDefault();document.getElementById('commandPalette')?.classList.contains('hidden')?window.__cgOpenCommandPalette?.():window.__cgCloseCommandPalette?.();}if(e.key==='Escape'){window.__cgCloseCommandPalette?.();document.getElementById('userMenuPanel')?.classList.add('hidden');document.getElementById('btnUserMenu')?.setAttribute('aria-expanded','false');}});}}
+function bindLayout(){bindSidebar();document.querySelectorAll('[data-quick-scroll]').forEach((b)=>b.addEventListener('click',()=>{const bar=document.getElementById('quickTabs'),dir=b.dataset.quickScroll==='left'?-1:1;bar?.scrollBy({left:dir*Math.min(420,Math.max(260,bar.clientWidth*.65)),behavior:'smooth'});}));document.querySelectorAll('.hf-app-brand,.hf-header-brand,.login-brand').forEach((brand)=>{const go=()=>navigate(AuthService.isAuthenticated()?experienceHome(Store.get()):'login');const isNestedControl=(event)=>event.target!==brand&&Boolean(event.target?.closest?.('button,a,input,select,textarea,[role="button"]'));brand.addEventListener('click',(event)=>{if(!isNestedControl(event))go();});brand.addEventListener('keydown',(e)=>{if(!isNestedControl(e)&&(e.key==='Enter'||e.key===' ')){e.preventDefault();go();}});});const set=(key,value)=>Store.set({settings:{...Store.get().settings,[key]:value}});[['businessModeSelector','businessMode'],['langSelector','lang'],['userMenuLang','lang'],['userMenuTheme','theme'],['userReportCurrency','reportCurrency'],['userSupportWidget','supportWidget']].forEach(([id,key])=>document.getElementById(id)?.addEventListener('change',(e)=>set(key,e.target.value)));document.getElementById('btnTema')?.addEventListener('click',()=>{const order=THEME_OPTIONS.map((i)=>i.key),current=Store.get().settings?.theme;set('theme',order[(order.indexOf(current)+1)%order.length]||'light');});document.getElementById('btnActualizarTasaTop')?.addEventListener('click',async()=>{try{Toast.show('Consultando tasa BCV…','info');Store.set({bcv:await BcvService.fetchRate()});Toast.show('Tasa BCV actualizada.','success');}catch(e){Toast.show(e.message,'warning');}});bindPalette();bindUserMenu();if(!globalKeys){globalKeys=true;window.addEventListener('keydown',(e)=>{if((e.ctrlKey||e.metaKey)&&String(e.key).toLowerCase()==='k'){e.preventDefault();document.getElementById('commandPalette')?.classList.contains('hidden')?window.__cgOpenCommandPalette?.():window.__cgCloseCommandPalette?.();}if(e.key==='Escape'){window.__cgCloseCommandPalette?.();document.getElementById('userMenuPanel')?.classList.add('hidden');document.getElementById('btnUserMenu')?.setAttribute('aria-expanded','false');}});}}
 const systemThemeQuery=window.matchMedia?.(SYSTEM_THEME_QUERY);
 function applyTheme(theme){const normalized=normalizeThemePreference(theme);const mode=resolveThemeMode(normalized,Boolean(systemThemeQuery?.matches));document.documentElement.classList.toggle('dark',mode==='dark');document.documentElement.dataset.theme=normalized;document.documentElement.dataset.resolvedTheme=mode;}
 systemThemeQuery?.addEventListener?.('change',()=>{if(Store.get().settings?.theme==='system')applyTheme('system');});

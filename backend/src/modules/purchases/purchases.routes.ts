@@ -183,7 +183,14 @@ router.post('/', validateBody(purchaseSchema), asyncHandler(async (req, res) => 
       ledgerEntryId = ledgerEntry.id;
     }
     const data = { ...purchase, ledgerEntryId };
-    await writeAudit({ tenantId: ctx.tenantId, userId: ctx.userId, action: 'create', entity: 'PurchaseInvoice', entityId: purchase.id, after: JSON.parse(JSON.stringify(data)), ipAddress: ctx.ip, userAgent: ctx.userAgent }, tx);
+    // Creation (including a draft) and its business audit are one mutation.
+    // Keep the existing audit shape and action, but fail closed on audit error.
+    await writeAudit({
+      tenantId: ctx.tenantId, userId: ctx.userId, action: 'create',
+      entity: 'PurchaseInvoice', entityId: purchase.id,
+      after: JSON.parse(JSON.stringify(data)),
+      ipAddress: ctx.ip, userAgent: ctx.userAgent
+    }, tx);
     return { data, resourceType: 'PurchaseInvoice', resourceId: purchase.id };
   });
 
@@ -293,7 +300,13 @@ router.patch('/:id/cancel', validateBody(cancellationSchema), asyncHandler(async
     }
     const cancelled = await tx.purchaseInvoice.update({ where: { id: purchase.id }, data: { status: 'cancelled' }, include: { supplier: true, lines: true } });
     const data = { purchase: cancelled, reversalId, reversedEntries: [original.id], alreadyCancelled: false };
-    await writeAudit({ tenantId: ctx.tenantId, userId: actorId, action: 'cancel', entity: 'PurchaseInvoice', entityId: purchase.id, before: JSON.parse(JSON.stringify(purchase)), after: JSON.parse(JSON.stringify({ ...data, reason: req.body.reason || 'Anulación solicitada desde Compras', reversalFiscalPeriod: req.body.reversalFiscalPeriod || purchase.fiscalPeriod })), ipAddress: ctx.ip, userAgent: ctx.userAgent }, tx);
+    await writeAudit({
+      tenantId: ctx.tenantId, userId: actorId, action: 'cancel',
+      entity: 'PurchaseInvoice', entityId: purchase.id,
+      before: JSON.parse(JSON.stringify(purchase)),
+      after: JSON.parse(JSON.stringify({ ...data, reason: req.body.reason || 'Anulación solicitada desde Compras', reversalFiscalPeriod })),
+      ipAddress: ctx.ip, userAgent: ctx.userAgent
+    }, tx);
     return { data, resourceType: 'PurchaseInvoice', resourceId: purchase.id };
   });
 

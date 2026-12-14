@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { createRealBackendHarness } from './support/real-backend-harness.ts';
 import { prepareQaSemanticPosting, prepareQaManualPostingAccounts } from './support/semantic-posting-fixture.ts';
 
@@ -60,6 +61,47 @@ test('post-merge financial workflows persist and enforce domain invariants',asyn
     assert.ok(Array.isArray(trial)&&trial.some((row:any)=>row.accountCode===`${RUN}.D`),'Trial balance omitted posted account');
   });
 
+  await t.test('ventas: draft deletion audit failure rolls back invoice and lines',async()=>{
+    const draft=await h.ok('/sales',{method:'POST',body:JSON.stringify({
+      number:`${RUN}-SALE-AUDIT-ROLLBACK`,fiscalPeriod:OPEN_PERIOD,status:'draft',
+      lines:[{description:'QA draft audit rollback',quantity:'1',unitPrice:'10',taxRate:'0'}]
+    })});
+    ids.sales.push(draft.id);
+    const guard='qa_sale_'+randomUUID().replaceAll('-','');
+    assert.match(guard,/^qa_sale_[a-f0-9]{32}$/);
+    assert.match(draft.id,/^[a-f0-9-]{36}$/i);
+    assert.match(h.tenant.id,/^[a-f0-9-]{36}$/i);
+    try{
+      await h.prisma.$executeRawUnsafe(`
+        CREATE FUNCTION public."${guard}"() RETURNS trigger LANGUAGE plpgsql AS $saleaudit$
+        BEGIN
+          IF NEW."tenantId"='${h.tenant.id}' AND NEW."entityId"='${draft.id}'
+            AND NEW."entity"='salesInvoice' AND NEW."action"='delete-draft'
+          THEN RAISE EXCEPTION 'QA_SALE_DELETE_AUDIT_FAILURE';
+          END IF;
+          RETURN NEW;
+        END;
+        $saleaudit$
+      `);
+      await h.prisma.$executeRawUnsafe(`
+        CREATE TRIGGER "${guard}" BEFORE INSERT ON public."AuditLog"
+        FOR EACH ROW EXECUTE FUNCTION public."${guard}"()`);
+      await h.status(`/sales/${draft.id}`,500,{method:'DELETE'});
+    }finally{
+      await h.prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS "${guard}" ON public."AuditLog"`);
+      await h.prisma.$executeRawUnsafe(`DROP FUNCTION IF EXISTS public."${guard}"()`);
+    }
+    assert.equal(await h.prisma.salesInvoice.count({where:{tenantId:h.tenant.id,id:draft.id}}),1);
+    assert.equal(await h.prisma.salesInvoiceLine.count({where:{invoiceId:draft.id}}),1);
+    const where={tenantId:h.tenant.id,entity:'salesInvoice',entityId:draft.id,action:'delete-draft'};
+    assert.equal(await h.prisma.auditLog.count({where}),0);
+    await h.ok(`/sales/${draft.id}`,{method:'DELETE'});
+    assert.equal(await h.prisma.salesInvoice.count({where:{tenantId:h.tenant.id,id:draft.id}}),0);
+    const audit=await h.prisma.auditLog.findMany({where});
+    assert.equal(audit.length,1);
+    assert.equal(audit[0].userId,h.admin.id);
+  });
+
   await t.test('ventas: draft delete, issued atomic posting, cancellation reversal and idempotency',async()=>{
     const draftNo=`${RUN}-SALE-DRAFT`;
     const draft=await h.ok('/sales',{method:'POST',body:JSON.stringify({number:draftNo,fiscalPeriod:OPEN_PERIOD,status:'draft',lines:[{description:'QA draft',quantity:2,unitPrice:10,taxRate:16}]})});
@@ -89,6 +131,11 @@ test('post-merge financial workflows persist and enforce domain invariants',asyn
     assert.equal(reversal.lines.reduce((s,l)=>s+num(l.credit),0),68,'Sales reversal did not invert original debit');
     const again=await h.ok(`/sales/${sale.id}/cancel`,{method:'PATCH',body:JSON.stringify({reason:'QA idempotency'})});
     assert.equal(again.alreadyCancelled,true);assert.equal(again.reversalId,cancelled.reversalId,'Repeated cancellation created/returned another reversal');
+    for(const action of ['create','cancel']){
+      const audit=await h.prisma.auditLog.findMany({where:{tenantId:h.tenant.id,entity:'salesInvoice',entityId:sale.id,action}});
+      assert.equal(audit.length,1,'Each committed business mutation requires exactly one audit');
+      assert.equal(audit[0].userId,h.admin.id);
+    }
   });
 
   await t.test('compras: issued posting and auditable cancellation reversal',async()=>{
@@ -104,6 +151,11 @@ test('post-merge financial workflows persist and enforce domain invariants',asyn
     assert.ok(reversal);assert.equal(reversal.posted,true);assert.equal(reversal.reversalOfId,ledger.id);assert.equal(balanced(reversal.lines),true,'Purchase reversal is not balanced');
     const again=await h.ok(`/purchases/${purchase.id}/cancel`,{method:'PATCH',body:JSON.stringify({reason:'QA idempotency'})});
     assert.equal(again.alreadyCancelled,true);assert.equal(again.reversalId,cancelled.reversalId);
+    for(const action of ['create','cancel']){
+      const audit=await h.prisma.auditLog.findMany({where:{tenantId:h.tenant.id,entity:'PurchaseInvoice',entityId:purchase.id,action}});
+      assert.equal(audit.length,1,'Each committed business mutation requires exactly one audit');
+      assert.equal(audit[0].userId,h.admin.id);
+    }
   });
 
   await t.test('cierre contable: close is persistent and blocks manual, sales and purchase posting',async()=>{
@@ -120,7 +172,7 @@ test('post-merge financial workflows persist and enforce domain invariants',asyn
     assert.equal(await h.prisma.purchaseInvoice.count({where:{tenantId:h.tenant.id,number:blockedPurchaseNo}}),0,'Closed-period purchase left orphan invoice');
   });
 
-  await t.test('bancos: movement updates balance, reconciliation protects reversal and reversal restores balance',async()=>{
+  await t.test('bancos: immutable movement, explicit unreconcile and idempotent reversal restore balance',async()=>{
     // Opening balances are financial movements, never generic CRUD fields.
     const account=await h.ok('/banking/accounts',{method:'POST',body:JSON.stringify({bankName:`${RUN} Banco`,accountNo:`${RUN}-ACCT`,currency:'USD',openingBalance:100})});
     ids.bankAccounts.push(account.id);
@@ -130,17 +182,34 @@ test('post-merge financial workflows persist and enforce domain invariants',asyn
     assert.equal(movement.type,'income');assert.equal(num(movement.amount),35.5);
     let storedAccount=await h.prisma.bankAccount.findUnique({where:{id:account.id}});assert.equal(num(storedAccount?.balance),135.5,'Bank balance did not increment');
     const reconciled=await h.ok(`/banking/movements/${movement.id}/reconcile`,{method:'PATCH',body:JSON.stringify({matched:true})});assert.equal(reconciled.reconciled,true);
+    const reversePath=`/banking/movements/${movement.id}/reverse`;
+    const reverseRequest={method:'POST',headers:{'Idempotency-Key':`${RUN}-BANK-REVERSE`},body:JSON.stringify({reason:'QA reverse income without erasing history'})};
     await h.status(`/banking/movements/${movement.id}`,409,{method:'DELETE'});
-    const reverseBody=JSON.stringify({reason:'QA bank reversal'});
-    await h.status(`/banking/movements/${movement.id}/reverse`,409,{method:'POST',body:reverseBody});
+    await h.status(reversePath,409,reverseRequest);
     await h.ok(`/banking/movements/${movement.id}/reconcile`,{method:'PATCH',body:JSON.stringify({matched:false})});
-    await h.status(`/banking/movements/${movement.id}`,409,{method:'DELETE'});
-    const reversal=await h.ok(`/banking/movements/${movement.id}/reverse`,{method:'POST',body:reverseBody});
+    // Unreconciling must never make applied financial movements deletable.
+    const immutable=await h.status(`/banking/movements/${movement.id}`,409,{method:'DELETE'});
+    assert.match(JSON.stringify(immutable.payload),/BANK_MOVEMENT_IMMUTABLE/);
+    const reversal=await h.ok(reversePath,reverseRequest);
     ids.bankMovements.push(reversal.id);
+    assert.notEqual(reversal.id,movement.id);
     assert.equal(reversal.reversalOfId,movement.id);
-    assert.equal(num(reversal.amount),35.5);
-    assert.ok(await h.prisma.bankMovement.findFirst({where:{id:movement.id,tenantId:h.tenant.id}}),'Original applied movement must remain immutable');
-    storedAccount=await h.prisma.bankAccount.findUnique({where:{id:account.id}});assert.equal(num(storedAccount?.balance),100,'Reversal did not restore balance');
+    assert.equal(reversal.type,'expense');
+    assert.equal(reversal.amountExact,'35.50');
+    const replay=await h.ok(reversePath,reverseRequest);
+    assert.equal(replay.id,reversal.id,'Retry must reuse the exact reversal');
+    await h.status(reversePath,409,{...reverseRequest,headers:{'Idempotency-Key':`${RUN}-BANK-REVERSE-SECOND`}});
+    const original=await h.prisma.bankMovement.findFirst({where:{tenantId:h.tenant.id,id:movement.id}});
+    assert.ok(original,'Reversing must retain original movement');
+    assert.equal(original.credit.toFixed(2),'35.50');
+    const links=await h.prisma.$queryRaw<Array<{relatedMovementId:string}>>`
+      SELECT "relatedMovementId" FROM "BankMovementAuditLink"
+      WHERE "tenantId"=${h.tenant.id} AND "accountId"=${account.id}
+        AND "originalMovementId"=${movement.id} AND "kind"='reversal'
+    `;
+    assert.deepEqual(links,[{relatedMovementId:reversal.id}]);
+    storedAccount=await h.prisma.bankAccount.findUnique({where:{id:account.id}});
+    assert.equal(storedAccount?.balance.toFixed(2),'100.00','Audited reversal must restore the exact opening balance');
     await h.status(`/bank-accounts/${account.id}`,405,{method:'DELETE'});
     const inactive=await h.ok(`/bank-accounts/${account.id}`,{method:'PUT',body:JSON.stringify({active:false})});
     assert.equal(inactive.active,false,'Protected accounts must be deactivated, not deleted by CRUD');

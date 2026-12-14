@@ -4,9 +4,11 @@ import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createRealBackendHarness } from './support/real-backend-harness.ts';
 import { listFiscalRuleVersions } from '../backend/src/modules/fiscal/fiscal.repository.ts';
+import { getEffectiveTaxpayerProfile } from '../backend/src/modules/fiscal/taxpayer-profile.repository.ts';
 
 const RUN = `QA561-${Date.now().toString(36).toUpperCase()}`;
 const PERIOD = '2099-06';
+const EXTERNAL_PERIOD = '2099-05';
 
 function candidateSha() {
   const sha = String(process.env.GITHUB_SHA || '').trim() || execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
@@ -26,7 +28,7 @@ test('issue #561 keeps fiscal rules historical and numbering unique under concur
   // #751 / #775: an external/manual record cannot be used to bypass reviewed
   // rules, the authenticated taxpayer profile, or immutable evidence.
   const externalBase = {
-    number: `${RUN}-SUPPORT`,period:PERIOD,module:'fiscal',
+    number: `${RUN}-SUPPORT`,period:EXTERNAL_PERIOD,module:'fiscal',
     kind:'supporting_document',payload:{evidence:'external, non-regulated QA'}
   };
   for(const body of [
@@ -55,6 +57,20 @@ test('issue #561 keeps fiscal rules historical and numbering unique under concur
     action:'fiscal.document.created.external'
   }});
   assert.equal(supportAudits.length,1,'external support and audit must commit together');
+  // Preserve the external evidence and explicitly prove that it blocks an
+  // authoritative close; do not contaminate the successful close fixture.
+  await h.ok('/fiscal/periods',{method:'POST',body:JSON.stringify({period:EXTERNAL_PERIOD,module:'fiscal'})});
+  const blockedExternal=await h.status('/fiscal/close-period',409,{
+    method:'POST',headers:{'Idempotency-Key':`${RUN}-external-blocked-close`},
+    body:JSON.stringify({period:EXTERNAL_PERIOD,module:'fiscal'})
+  });
+  assert.match(JSON.stringify(blockedExternal.payload),/FISCAL_CLOSE_PRECHECK_FAILED/);
+  const externalPeriod=await h.prisma.closingPeriod.findUniqueOrThrow({where:{
+    tenantId_period_module:{tenantId:h.tenant.id,period:EXTERNAL_PERIOD,module:'fiscal'}
+  }});
+  assert.equal(externalPeriod.status,'open');
+  assert.equal((await h.prisma.fiscalDocument.findUniqueOrThrow({where:{id:external.id}})).status,'external');
+
   await h.status('/fiscal/documents/issue',422,{method:'POST',
     body:JSON.stringify({kind:'withholding',period:PERIOD,module:'retiva',
       payload:{synthetic:true},ruleKeys:['ret_iva.synthetic'],
@@ -164,6 +180,21 @@ test('issue #561 keeps fiscal rules historical and numbering unique under concur
     method:'POST',body:JSON.stringify({reason:'Third actor activates reviewed profile for QA.'})
   },activatorToken);
   assert.equal(approvedProfile.status,'ACTIVE');
+  // Read through the actual repository on the disposable PostgreSQL connection.
+  // A verified profile must retain source identity, not leak the internal flag.
+  const resolvedProfile=await h.prisma.$transaction(tx=>getEffectiveTaxpayerProfile(
+    tx,h.tenant.id,new Date('2099-06-15T12:00:00.000Z')
+  ));
+  assert.equal(resolvedProfile.id,profile.id);
+  assert.equal(resolvedProfile.legalSourceId,ruleV1.sourceId);
+  assert.equal(resolvedProfile.sourceContentSha256,ruleV1.legalSourceSha256);
+  assert.equal(Object.hasOwn(resolvedProfile,'sourceVerified'),false);
+  await assert.rejects(
+    h.prisma.$transaction(tx=>getEffectiveTaxpayerProfile(
+      tx,h.tenant.id,new Date('2099-07-01T00:00:00.000Z')
+    )),
+    /No existe un único perfil tributario ACTIVE/
+  );
   const taxDocument=await h.ok('/fiscal/documents/issue',{
     method:'POST',headers:{'Idempotency-Key':`${RUN}-profile-issue`},
     body:JSON.stringify({kind:'invoice',period:PERIOD,module:'iva',
@@ -205,6 +236,13 @@ test('issue #561 keeps fiscal rules historical and numbering unique under concur
     kind: 'invoice', period: PERIOD, module: 'fiscal', payload: { run: RUN, retry: true },
     ruleKeys: [`iva.${RUN.toLowerCase()}`], effectiveAt: '2099-06-20T12:00:00.000Z', prefix: `${RUN}-`, width: 4
   };
+  const beforeMissingKey=await h.prisma.fiscalDocument.count({where:{tenantId:h.tenant.id,period:PERIOD,kind:'invoice'}});
+  await h.status('/fiscal/documents/issue',428,{method:'POST',body:JSON.stringify(retryBody)});
+  assert.equal(await h.prisma.fiscalDocument.count({where:{tenantId:h.tenant.id,period:PERIOD,kind:'invoice'}}),beforeMissingKey,
+    'missing idempotency key must not mint a fiscal document');
+  await h.status('/fiscal/documents/issue',400,{method:'POST',headers:{'Idempotency-Key':'short'},body:JSON.stringify(retryBody)});
+  assert.equal(await h.prisma.fiscalDocument.count({where:{tenantId:h.tenant.id,period:PERIOD,kind:'invoice'}}),beforeMissingKey,
+    'invalid idempotency key must not mint a fiscal document');
   const first = await h.ok('/fiscal/documents/issue', { method: 'POST', headers: { 'Idempotency-Key': retryKey }, body: JSON.stringify(retryBody) });
   const issuedReplay = await h.ok('/fiscal/documents/issue', { method: 'POST', headers: { 'Idempotency-Key': retryKey }, body: JSON.stringify(retryBody) });
   assert.equal(issuedReplay.id, first.id, 'Idempotency-Key retry must return the same document');
@@ -278,7 +316,10 @@ test('issue #561 keeps fiscal rules historical and numbering unique under concur
   });
   assert.match(JSON.stringify(blocked.payload), /FISCAL_CLOSE_PRECHECK_FAILED|invariantes/i);
 
-  await h.prisma.salesInvoice.update({ where: { id: draft.id }, data: { status: 'issued' } });
+  // Resolve the draft through its real lifecycle, not by fabricating an
+  // issued invoice without a ledger entry.
+  await h.ok(`/sales/${draft.id}`,{method:'DELETE'});
+  assert.equal(await h.prisma.salesInvoice.count({where:{tenantId:h.tenant.id,id:draft.id}}),0);
   const closeKey = `${RUN}-closed-success`;
   const closeBody = { period: PERIOD, module: 'fiscal', note: 'QA post-close evidence' };
   const closed = await h.ok('/fiscal/close-period', { method: 'POST', headers: { 'Idempotency-Key': closeKey }, body: JSON.stringify(closeBody) });

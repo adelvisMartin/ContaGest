@@ -191,10 +191,22 @@ function runPsql(adminUrl,sql,{cwd}){
   if(result.status!==0)throw new Error(`LOCAL_POSTGRES_FAILED:exit=${result.status}:${result.stderr||result.stdout}`);
 }
 
+// All child processes (Prisma runtime, migration CLI and tests) must use
+// the same owned database, even if the invoking shell has other URLs set.
+export function ephemeralDatabaseEnvironment(env,config){
+  return {
+    ...env,
+    NODE_ENV:'test',
+    DATABASE_URL:config.databaseUrl,
+    DATABASE_RUNTIME_URL:config.databaseUrl,
+    DIRECT_DATABASE_URL:config.databaseUrl
+  };
+}
+
 export async function withEphemeralDatabase({candidateSha,cwd=process.cwd(),env=process.env},fn){
   const config=ephemeralDatabaseConfig({candidateSha,env});
   runPsql(config.adminUrl,`CREATE DATABASE ${quoteIdentifier(config.databaseName)}`,{cwd});
-  try{return await fn({...env,DATABASE_URL:config.databaseUrl},config);}
+  try{return await fn(ephemeralDatabaseEnvironment(env,config),config);}
   finally{runPsql(config.adminUrl,`DROP DATABASE IF EXISTS ${quoteIdentifier(config.databaseName)} WITH (FORCE)`,{cwd});}
 }
 

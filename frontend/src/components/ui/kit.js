@@ -97,8 +97,8 @@ export function Textarea({labelKey='',name='',placeholderKey='',placeholder='',v
   const inputId=`field-${String(name||'textarea').replace(/[^a-zA-Z0-9_-]/g,'-')}`;
   return `<div class="cgx-field ${safe(className)}" data-cgx-kit="textarea"><label class="label cgx-label" for="${safe(inputId)}" ${labelKey?`data-i18n="${safe(labelKey)}"`:''}>${safe(labelKey)}</label><textarea id="${safe(inputId)}" name="${safe(name)}" ${required?'required':''} ${placeholderKey?`data-i18n-placeholder="${safe(placeholderKey)}"`:''} ${placeholder?`placeholder="${safe(placeholder)}"`:''} class="textarea cgx-field-normalized" ${rawAttrs(attrs)}>${safe(value)}</textarea></div>`;
 }
-export function Select({labelKey='',name='',options=[],value='',className='',attrs=''}={}){
-  const inputId=`field-${String(name||'select').replace(/[^a-zA-Z0-9_-]/g,'-')}`;
+export function Select({labelKey='',name='',id='',options=[],value='',className='',attrs=''}={}){
+  const inputId=id||`field-${String(name||'select').replace(/[^a-zA-Z0-9_-]/g,'-')}`;
   return `<div class="cgx-field ${safe(className)}" data-cgx-kit="select"><label class="label cgx-label" for="${safe(inputId)}" ${labelKey?`data-i18n="${safe(labelKey)}"`:''}>${safe(labelKey)}</label><select id="${safe(inputId)}" name="${safe(name)}" class="select cgx-field-normalized mui-fallback-select" ${rawAttrs(attrs)}>${options.map((option)=>`<option value="${safe(option.value)}" ${String(option.value)===String(value)?'selected':''}>${safe(option.label??option.value)}</option>`).join('')}</select></div>`;
 }
 

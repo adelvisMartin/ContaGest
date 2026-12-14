@@ -51,7 +51,10 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (!id.includes('node_modules')) return undefined;
-          if (id.includes('@mui/') || id.includes('@emotion/')) return 'vendor-mui';
+          // Separate the styling engine from component code by dependency
+          // ownership, preserving the legacy global MUI runtime API.
+          if (id.includes('@emotion/')) return 'vendor-emotion';
+          if (id.includes('@mui/')) return 'vendor-mui';
           if (id.includes('react/') || id.includes('react-dom/')) return 'vendor-react';
           if (id.includes('html5-qrcode')) return 'vendor-scanner';
           if (id.includes('qrcode')) return 'vendor-qrcode';

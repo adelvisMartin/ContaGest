@@ -156,14 +156,16 @@ router.post('/xlsx', validateBody(xlsxSchema), asyncHandler(async (req, res) => 
 router.post('/fiscal-pdf', validateBody(pdfSchema), asyncHandler(async (req, res) => {
   const documentPayload = req.body.document || {};
   const immutableHash = crypto.createHash('sha256').update(JSON.stringify({ documentPayload, createdAt: new Date().toISOString() })).digest('hex');
-  const title = String((documentPayload as any).title || 'Documento fiscal ContaGest-VE');
+  // This endpoint accepts report data, not an authorized fiscal document ID.
+  // Its hash identifies the generated payload; it is not a SENIAT authorization.
+  const title = String((documentPayload as any).title || 'Reporte interno ContaGest-VE');
   const rows = Array.isArray((documentPayload as any).rows) ? (documentPayload as any).rows as Record<string, unknown>[] : [];
   const totals = ((documentPayload as any).totals || {}) as Record<string, unknown>;
 
   const doc = new PDFDocument({
     size: 'LETTER',
     margin: 42,
-    info: { Title: title, Author: 'ContaGest-VE Enterprise', Subject: immutableHash }
+    info: { Title: `Reporte interno - ${title}`, Author: 'ContaGest-VE Enterprise', Subject: `Reporte no fiscal - ${immutableHash}` }
   });
 
   res.setHeader('content-type', 'application/pdf');
@@ -184,7 +186,7 @@ router.post('/fiscal-pdf', validateBody(pdfSchema), asyncHandler(async (req, res
   doc.roundedRect(doc.page.width - 188, 26, 126, 42, 9).fill(gold);
 
   doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(18).text('ContaGest-VE Enterprise', 42, 30);
-  doc.font('Helvetica').fontSize(9).text('Reporte fiscal con hash de integridad y trazabilidad operativa', 42, 54);
+  doc.font('Helvetica').fontSize(9).text('REPORTE INTERNO - NO ES COMPROBANTE FISCAL AUTORIZADO', 42, 54);
   doc.text(`Emitido: ${new Date().toISOString()}`, 42, 70);
 
   doc.fillColor(navy).font('Helvetica-Bold').fontSize(9).text('HASH', doc.page.width - 176, 42);
@@ -235,7 +237,7 @@ router.post('/fiscal-pdf', validateBody(pdfSchema), asyncHandler(async (req, res
   const footerY = doc.page.height - 58;
   doc.strokeColor(line).moveTo(42, footerY - 10).lineTo(570, footerY - 10).stroke();
   doc.fillColor(muted).font('Helvetica').fontSize(8).text(
-    'Documento generado server-side por ContaGest-VE Enterprise. Para validez legal completa se recomienda firma digital, almacenamiento inmutable y bitácora de auditoría.',
+    'Reporte interno sin autorización fiscal. El hash identifica el contenido generado; no acredita emisión, firma ni autorización del SENIAT.',
     42,
     footerY,
     { width: 380 }

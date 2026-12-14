@@ -52,3 +52,37 @@ test('#1293 allows only WebSocket upgrades to the exact local HTTP origin', asyn
     assert.equal(isAllowedLabSocket(url, approved), false, url);
   }
 });
+
+test('#1293 synthetic same-origin BCV response satisfies the real rate service without provider fallback', async (t) => {
+  const { fixtureForRequest } = await import('../qa/support/erp-system-fixtures-v155.mjs');
+  const { BackendApi } = await import('../frontend/src/services/backendApi.js');
+  const { BcvService } = await import('../frontend/src/services/bcvService.js');
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const values = new Map();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+  } });
+  t.after(() => {
+    if (descriptor) Object.defineProperty(globalThis, 'localStorage', descriptor);
+    else delete globalThis.localStorage;
+  });
+  const local = t.mock.method(BackendApi, 'request', async (pathname) => {
+    const url = new URL('/api/v1' + pathname, approved);
+    assert.equal(isAllowedLabRequest(url.href, approved), true);
+    const fixture = fixtureForRequest({ url: url.href });
+    assert.equal(fixture.status, 200);
+    return fixture.body.data;
+  });
+  const foreign = t.mock.method(globalThis, 'fetch', async () => {
+    throw new Error('Browser fallback attempted in the isolated lab');
+  });
+  const rate = await BcvService.fetchRate({ allowStale: false });
+  assert.equal(local.mock.callCount(), 1);
+  assert.equal(foreign.mock.callCount(), 0);
+  assert.equal(rate.rate, 40.25);
+  assert.equal(rate.stale, false);
+  assert.match(rate.source, /sintética/);
+  assert.equal(fixtureForRequest({url: approved + '/api/v1/currency/bcv', state:'error'}).status, 500);
+  assert.notEqual(fixtureForRequest({url: approved + '/api/v1/currency/bcv/providers'}).body.data.rate, 40.25);
+});

@@ -74,3 +74,8 @@ El gate #561 usa PostgreSQL 17 efímero y candidate SHA exacto. La regresión cu
 La idempotencia vigente de emisión y cierre pertenece a `runFinancialIdempotentMutation`; #629 no reintroduce `FiscalNumberReservation` ni `allocate_fiscal_number` porque no forman parte del contrato runtime canónico caracterizado. Cualquier necesidad futura de reserva previa debe modelarse explícitamente en la autoridad única y con migración forward-only, no reviviendo el engine superseded.
 
 #629 no aplica DDL en Supabase productivo. El inventario de drift pertenece a #625 y toda convergencia productiva forward-only pertenece a #627.
+
+
+## #1414 — Ciclos de cierre y reapertura
+
+La migración forward-only `20261209032000_issue_1414_fiscal_close_evidence_revisions` asigna revisión 1 a cada evidencia existente y reemplaza la unicidad de cierre único por unicidad de período y revisión. Cada cierre posterior a una reapertura autorizada agrega una revisión bajo el mismo lock de período y transacción de auditoría/idempotencia. La consulta existente devuelve la última revisión; los identificadores y hashes previos se conservan en los registros de evidencia y auditoría. Reintentar una clave exitosa devuelve la misma evidencia, no crea otra. Aplicar y verificar en PostgreSQL aislado antes de liberar; no se ha aplicado a Supabase productivo.
