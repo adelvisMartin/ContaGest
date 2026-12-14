@@ -47,3 +47,31 @@ test('#1293 Vite dev transport does not override the served HMR origin', () => {
   assert.match(server, /strictPort: true/);
   assert.doesNotMatch(server, /hmr\s*:/, 'HMR must derive the host and protocol from the served page');
 });
+
+test('#1293 Vite actually injects the browser API environment', async () => {
+  const { createServer } = await import('vite');
+  const { fileURLToPath } = await import('node:url');
+  const { resolveApprovedApiBase } = await import('../frontend/src/services/apiBaseOriginPolicy.mjs');
+  const vite = await createServer({
+    configFile: false, root: fileURLToPath(new URL('../frontend/', import.meta.url)),
+    server: { middlewareMode: true, hmr: false },
+  });
+  try {
+    const module = await vite.transformRequest('/src/services/backendApi.js');
+    assert.match(module.code, /import\.meta\.env\s*=.*DEV/);
+    assert.doesNotMatch(module.code, /import\.meta\?\.env/);
+  } finally {
+    await vite.close();
+  }
+  const local = { currentOrigin: 'http://127.0.0.1:8080' };
+  assert.equal(resolveApprovedApiBase('/api/v1', {...local, development: true}), '/api/v1');
+  assert.equal(resolveApprovedApiBase('/api/v1', {...local, development: false}), '');
+});
+
+test('#1293 capture points the development API at the isolated loopback origin', () => {
+  const capture = source.split('      - name: Capture 60-route Chromium render baseline\n')[1]?.split('      - name:')[0];
+  assert.match(capture, /VITE_API_BASE_URL: \/api\/v1/);
+  assert.match(capture, /run: npm run perf:routes:1293/);
+  assert.ok(paths.includes('frontend/src/services/backendApi.js'));
+  assert.ok(paths.includes('frontend/src/services/apiBaseOriginPolicy.mjs'));
+});

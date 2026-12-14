@@ -18,6 +18,8 @@ on:
       - 'frontend/src/components/**'
       - 'frontend/src/styles/**'
       - 'frontend/src/app.js'
+      - 'frontend/src/services/backendApi.js'
+      - 'frontend/src/services/apiBaseOriginPolicy.mjs'
       - 'frontend/index.html'
       - 'frontend/vite.config.js'
       - 'qa/support/erp-system-fixtures-v155.mjs'
@@ -56,6 +58,8 @@ jobs:
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
       - name: Capture 60-route Chromium render baseline
+        env:
+          VITE_API_BASE_URL: /api/v1
         run: npm run perf:routes:1293
       - name: Record exact-SHA workflow identity
         if: always()
