@@ -115,3 +115,24 @@ test('registration conflict classifier recognizes only the narrow database confl
   assert.equal(isBootstrapRegistrationConflict({ code:'23505', message:'other unique violation' }), false);
   assert.equal(isBootstrapRegistrationConflict(new Error('connection reset')), false);
 });
+
+test('only the registration RPC converts a redacted PostgreSQL uniqueness error to its conflict marker', async () => {
+  const input = {
+    tenantRif:'J-10000000-1', tenantName:'Synthetic QA', plan:'enterprise',
+    email:'qa@example.test', fullName:'QA User', passwordHash:'synthetic-hash'
+  };
+  const prismaError = Object.assign(new Error('Unique constraint failed: '), {
+    code:'P2010', meta:{ code:'23505', message:'Unique constraint failed: ' }
+  });
+  const db = { async $queryRaw() { throw prismaError; } };
+  assert.equal(isBootstrapRegistrationConflict(prismaError), false);
+  await assert.rejects(registerTenantBootstrap(input, db), isBootstrapRegistrationConflict);
+  await assert.rejects(resolveLoginBootstrapIdentity(input.tenantRif, input.email, db),
+    (error:unknown) => error === prismaError);
+
+  for (const sqlstate of ['23503','42883']) {
+    const failure = Object.assign(new Error('Database error'), { code:'P2010', meta:{ code:sqlstate } });
+    const failingDb = { async $queryRaw() { throw failure; } };
+    await assert.rejects(registerTenantBootstrap(input, failingDb), (error:unknown) => error === failure);
+  }
+});
