@@ -124,7 +124,7 @@ test('only the registration RPC converts a redacted PostgreSQL uniqueness error 
   const prismaError = Object.assign(new Error('Unique constraint failed: '), {
     code:'P2010', meta:{ code:'23505', message:'Unique constraint failed: ' }
   });
-  const db = { async $queryRaw() { throw prismaError; } };
+  const db = { async $queryRaw() { throw prismaError; } } as any;
   assert.equal(isBootstrapRegistrationConflict(prismaError), false);
   await assert.rejects(registerTenantBootstrap(input, db), isBootstrapRegistrationConflict);
   await assert.rejects(resolveLoginBootstrapIdentity(input.tenantRif, input.email, db),
@@ -132,7 +132,7 @@ test('only the registration RPC converts a redacted PostgreSQL uniqueness error 
 
   for (const sqlstate of ['23503','42883']) {
     const failure = Object.assign(new Error('Database error'), { code:'P2010', meta:{ code:sqlstate } });
-    const failingDb = { async $queryRaw() { throw failure; } };
+    const failingDb = { async $queryRaw() { throw failure; } } as any;
     await assert.rejects(registerTenantBootstrap(input, failingDb), (error:unknown) => error === failure);
   }
 });
