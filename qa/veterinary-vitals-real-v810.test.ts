@@ -38,6 +38,11 @@ test('#810 PostgreSQL: veterinary vitals replay respects original patient, times
   assert.equal(replay.response.status,200,JSON.stringify(replay.payload));
   assert.equal(replay.response.headers.get('Idempotency-Replayed'),'true');
   assert.deepEqual(replay.data.measurements.map((row:any)=>row.id),first.data.measurements.map((row:any)=>row.id));
+  const reversed=await invoke({...payload,measurements:[...payload.measurements].reverse()});
+  assert.equal(reversed.response.status,200,JSON.stringify(reversed.payload));
+  assert.equal(reversed.response.headers.get('Idempotency-Replayed'),'true');
+  assert.deepEqual(reversed.data.measurements.map((row:any)=>row.id),
+    first.data.measurements.map((row:any)=>row.id).reverse());
   const differentTimestamp=await invoke({...payload,measuredAt:'2026-11-16T12:01:00.000Z'});
   assert.equal(differentTimestamp.response.status,409,'same batch ID cannot change event time');
   const differentValue=await invoke({...payload,measurements:[{kind:'weight',value:6,unit:'kg'},{kind:'heart_rate',value:82,unit:'lpm'}]});

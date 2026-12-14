@@ -168,6 +168,16 @@ jobs:
           set -o pipefail
           npm --workspace backend run prisma:deploy 2>&1 | tee "$EVIDENCE_ROOT/$CANDIDATE_SHA/postgres/migrations.log"
           npx prisma migrate status --schema backend/prisma/schema.prisma 2>&1 | tee -a "$EVIDENCE_ROOT/$CANDIDATE_SHA/postgres/migrations.log"
+      - name: Install canonical runtime RLS in the disposable PostgreSQL service
+        env:
+          PGPASSWORD: postgres
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X -h 127.0.0.1 -U postgres -d contagest_release_51_e2e -v ON_ERROR_STOP=1 --single-transaction \
+            -c 'CREATE ROLE contagest_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS' \
+            -f ops/database/runtime-rls-policy-v845.sql \
+            2>&1 | tee "$EVIDENCE_ROOT/$CANDIDATE_SHA/postgres/runtime-rls.log"
       - name: Seed QA tenant
         run: npm run seed
       - name: Install Chromium for browser-to-database gate

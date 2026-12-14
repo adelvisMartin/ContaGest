@@ -60,69 +60,8 @@ test('#757 draft deletion is atomic, audited and tenant-scoped in disposable Pos
           END IF;
           RETURN NEW;
         END;
-        $qa757import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import test from 'node:test';
-import { createRealBackendHarness } from './support/real-backend-harness.ts';
-
-const RUN = 'QA757-' + randomUUID().replaceAll('-', '').slice(0, 20).toUpperCase();
-
-test('#757 draft deletion is atomic, audited and tenant-scoped in disposable PostgreSQL', async (t) => {
-  const h = await createRealBackendHarness();
-  const invoiceIds: string[] = [];
-  let otherTenantId: string | null = null;
-
-  t.after(async () => {
-    try {
-      // PostgreSQL intentionally forbids generic AuditLog deletion.
-      // Preserve forensic records; the guarded _e2e database is disposable.
-      await h.prisma.purchaseInvoice.deleteMany({
-        where: { tenantId: h.tenant.id, id: { in: invoiceIds } },
-      });
-      if (otherTenantId) await h.prisma.tenant.delete({ where: { id: otherTenantId } });
-    } finally {
-      await h.close();
-    }
-  });
-
-  async function draft(label: string) {
-    const purchase = await h.ok('/purchases', {
-      method: 'POST',
-      body: JSON.stringify({
-        number: `${RUN}-${label}`, fiscalPeriod: '2097-07', status: 'draft',
-        lines: [{ description: `${RUN} test`, quantity: '1.000', unitCost: '17.25', taxRate: '0' }],
-      }),
-    }) as { id: string; status: string };
-    invoiceIds.push(purchase.id);
-    assert.equal(purchase.status, 'draft');
-    assert.equal(await h.prisma.ledgerEntry.count({
-      where: { tenantId: h.tenant.id, source: 'purchase', sourceId: purchase.id },
-    }), 0, 'Draft creation must not post AP/GL');
-    return purchase;
-  }
-
-  await t.test('purchase create audit failure rolls back and retry persists one invoice and one audit', async () => {
-    const number=`${RUN}-CREATE-AUDIT`;
-    const guard='qa757_create_'+randomUUID().replaceAll('-','');
-    assert.match(guard,/^qa757_create_[a-f0-9]{32}$/);
-    assert.match(number,/^QA757-[A-F0-9]{20}-CREATE-AUDIT$/);
-    assert.match(h.tenant.id,/^[a-f0-9-]{36}$/i);
-    const request={
-      method:'POST',headers:{'Idempotency-Key':`${RUN}-create-audit`},
-      body:JSON.stringify({number,fiscalPeriod:'2097-07',status:'draft',
-        lines:[{description:'QA atomic purchase',quantity:'1.000',unitCost:'17.25',taxRate:'0'}]})
-    };
-    try {
-      await h.prisma.$executeRawUnsafe(`
-        CREATE FUNCTION public."${guard}"() RETURNS trigger LANGUAGE plpgsql AS $qa757$
-        BEGIN
-          IF NEW."tenantId"='${h.tenant.id}' AND NEW."entity"='PurchaseInvoice'
-            AND NEW."action"='create' AND NEW."after"->>'number'='${number}'
-          THEN RAISE EXCEPTION 'QA757_CREATE_AUDIT_FAILURE';
-          END IF;
-          RETURN NEW;
-        END;
-);
+        $qa757$
+      `);
       await h.prisma.$executeRawUnsafe(`
         CREATE TRIGGER "${guard}" BEFORE INSERT ON public."AuditLog"
         FOR EACH ROW EXECUTE FUNCTION public."${guard}"()`);
