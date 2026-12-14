@@ -68,7 +68,7 @@ router.post('/gym/payments', requirePermission('gym.manage'), asyncHandler(async
       INSERT INTO public."GymPayment"
         ("id","tenantId","memberId","membershipId","amount","currency","paidAt",
          "method","reference","status","createdAt")
-      VALUES (gen_random_uuid()::text,$1,$2,$3,$4,$5,
+      VALUES (gen_random_uuid()::text,$1,$2,$3,$4::numeric,$5,
               COALESCE($6::timestamptz,now()),$7,$8,$9,now())
       RETURNING *
     `,tenantId,body.memberId,body.membershipId||null,body.amount,body.currency,
@@ -77,9 +77,9 @@ router.post('/gym/payments', requirePermission('gym.manage'), asyncHandler(async
     if (body.membershipId && body.status === 'paid') {
       const changed = await tx.$executeRawUnsafe(`
         UPDATE public."GymMembership"
-        SET "balance"="balance"-$2,"updatedAt"=now()
+        SET "balance"="balance"-$2::numeric,"updatedAt"=now()
         WHERE "id"=$1 AND "tenantId"=$3 AND "memberId"=$4
-          AND "balance">=$2
+          AND "balance">=$2::numeric
       `,body.membershipId,body.amount,tenantId,body.memberId);
       // Do not silently discard overpayments by flooring balance to zero.
       // Until the shared finance authority supports a linked advance/credit,
