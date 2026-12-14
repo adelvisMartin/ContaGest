@@ -95,7 +95,9 @@ router.post('/health/measurements/veterinary-vitals', requirePermission('health.
         return previous&&Number(previous.value)===item.value&&String(previous.unit)===item.unit;
       });
       if(!sameRequest)throw new HttpError(409,'El batchId ya fue usado para una toma de signos vitales diferente.');
-      return {measurements:existing,replayed:true};
+      // Return the same order as creation for an identical request, independent of SQL row order.
+      const measurements=body.measurements.map(({kind})=>byKind.get(kind));
+      return {measurements,replayed:true};
     }
 
     const measuredAt=body.measuredAt||new Date().toISOString();
