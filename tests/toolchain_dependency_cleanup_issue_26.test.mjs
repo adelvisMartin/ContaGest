@@ -76,3 +76,15 @@ test('issue #26 no reintroduce @types/bcryptjs obsoleto', () => {
     '@types/bcryptjs no debe volver al manifiesto del backend',
   );
 });
+
+test('issue #26 keeps native libc metadata and regenerates with the pinned lock serializer', () => {
+  assert.match(workflow, /npm exec --yes --package=npm@11\.21\.3 -- npm install --package-lock-only --ignore-scripts --no-audit --no-fund/);
+  assert.match(workflow, /git diff --exit-code -- package-lock\.json/);
+  assert.equal(packageLock.packages.backend.devDependencies['@types/node'], backendPackage.devDependencies['@types/node']);
+  for (const [location, libc] of Object.entries({
+    'node_modules/@rolldown/binding-linux-arm64-gnu': 'glibc',
+    'node_modules/@rolldown/binding-linux-arm64-musl': 'musl',
+    'node_modules/@rolldown/binding-linux-x64-gnu': 'glibc',
+    'node_modules/@rolldown/binding-linux-x64-musl': 'musl',
+  })) assert.deepEqual(packageLock.packages[location]?.libc, [libc], location);
+});
