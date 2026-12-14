@@ -86,3 +86,17 @@ test('ECC is an immutable, documentation-only advisory source with project-owned
   assert.match(fs.readFileSync('AGENTS.md', 'utf8'), /Everything Claude Code \(ECC\)/);
   assert.match(fs.readFileSync('.agents/skills/contagest-erp-orchestrator/SKILL.md', 'utf8'), /ECC advisory profiles/);
 });
+
+test('SIC delegates ECC risk review to the existing v3 route without a second entrypoint', () => {
+  const skill = fs.readFileSync('.agents/skills/sic-orchestrator/SKILL.md', 'utf8');
+  assert.match(skill, /contagest-erp-orchestrator/);
+  assert.match(skill, /scripts\/agent-ticket-router\.mjs/);
+  assert.match(skill, /docs\/AGENT_SKILLS_AND_MCP\.md#everything-claude-code-ecc/);
+  assert.match(skill, /2–4 ACTIVE/);
+  for (const candidate of [
+    '.agents/skills/adelvis-ecc-risk-review/SKILL.md',
+    '.codex/agents/adelvis-domain-reviewer.toml',
+  ]) {
+    assert.equal(fs.existsSync(candidate), false, candidate + ' duplicates the v3 authority');
+  }
+});
