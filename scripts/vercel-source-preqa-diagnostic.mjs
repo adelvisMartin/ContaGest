@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
 import { runHipicoRootContracts } from './hipico-root-contracts.mjs';
+import { logVercelConfigProvenance } from './vercel-config-provenance.mjs';
 
 // DIAGNOSTIC ONLY. Mirrors frontend preqa:source one command at a time.
 // Exit 101..127 identifies the first failing source command. Exit 130..250
@@ -38,6 +39,7 @@ const checks = Object.freeze([
 for (let index = 0; index < checks.length; index += 1) {
   const [id, command, args] = checks[index];
   console.log(`[vercel-source-diagnostic][START] ${id}`);
+  if (process.env.VERCEL && id === 'source-contract-pack') logVercelConfigProvenance(id);
   const result = id === 'hipico-root-contracts'
     ? { error:null, status:runHipicoRootContracts(), signal:null }
     : spawnSync(command, args, { cwd:'..', stdio:'inherit', env:process.env, shell:false });
