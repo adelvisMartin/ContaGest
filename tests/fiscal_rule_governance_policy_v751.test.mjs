@@ -23,3 +23,34 @@ test('active rule use revalidates independent actors, legal hash and typed formu
  assert.doesNotThrow(()=>assertActiveFiscalRule(active));
  for(const changed of [{status:'SUPERSEDED'},{activatedBy:'creator'},{activatedBy:'ruleReviewer'},{reviewedBy:null},{legalSourceId:null},{legalSourceSha256:'not-hash'},{definition:{...draft.definition,formula:'eval'}}])deny(()=>assertActiveFiscalRule({...active,...changed}));
 });
+
+const active = {...reviewed,status:'ACTIVE',activatedBy:'activator'};
+test('active rule accepts independent approval and typed formula', () => {
+  assert.doesNotThrow(() => assertActiveFiscalRule(active));
+});
+test('active rule rejects missing or repeated actors, source evidence and invalid DSL', () => {
+  for (const change of [{status:'REVIEWED'},{status:'SUPERSEDED'},{createdBy:null},{reviewedBy:'creator'},{activatedBy:'ruleReviewer'},{activatedBy:'creator'},{activatedBy:' '},{legalSourceId:null},{legalSourceSha256:null},{legalSourceSha256:'invalid'},{definition:{...active.definition,denominator:0}},{definition:{...active.definition,formula:'eval'}}]) {
+    assert.throws(() => assertActiveFiscalRule({...active,...change}), /FISCAL_RULE_GOVERNANCE_DENIED/);
+  }
+});
+test('resolver counts all effective candidates before checking provenance and hides internal flag', () => {
+  const repository=readFileSync(new URL('../backend/src/modules/fiscal/fiscal.repository.ts',import.meta.url),'utf8');
+  const resolver=repository.slice(repository.indexOf('export async function resolveFiscalRules'),repository.indexOf('export async function allocateFiscalNumber'));
+  assert.match(resolver,/SELECT r\.\*, EXISTS \(/);
+  assert.match(resolver,/s\."reviewedBy"\s*<>\s*s\."createdBy"/);
+  assert.ok(resolver.indexOf('FISCAL_RULE_AMBIGUOUS') < resolver.indexOf('const unverified'));
+  assert.match(resolver,/assertActiveFiscalRule\(rule\)/);
+  assert.match(resolver,/return rows\.map\(\(\{ sourceVerified, \.\.\.rule \}\) => rule\)/);
+});
+
+test('fiscal hashes must be strings without coercion', () => {
+  const coercible = { toString: () => 'a'.repeat(64) };
+  deny(() => assertActiveFiscalRule({...active,legalSourceSha256:coercible}));
+  deny(() => assertRuleReview({...draft,legalSourceSha256:coercible},'ruleReviewer',{...source,contentSha256:coercible}));
+});
+test('fiscal formula rejects hidden and non-JSON properties', () => {
+  const symbol = {...draft.definition,[Symbol('unexpected')]:true};
+  const hidden = Object.defineProperty({...draft.definition},'hidden',{value:true});
+  const inherited = Object.assign(Object.create({unexpected:true}),draft.definition);
+  for (const definition of [symbol,hidden,inherited]) deny(() => assertFiscalRatioDefinition(definition));
+});

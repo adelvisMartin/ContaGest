@@ -17,6 +17,7 @@ export type VersionEvidence = Readonly<{
   definition: unknown;
 }>;
 const SHA = /^[a-f0-9]{64}$/;
+const isSha256 = (value: unknown): value is string => typeof value === 'string' && SHA.test(value);
 const fail = (): never => { throw new Error('FISCAL_RULE_GOVERNANCE_DENIED'); };
 const actor = (s: unknown): s is string => typeof s === 'string' && s.trim() === s && s.length > 0 && s.length < 256;
 
@@ -24,7 +25,9 @@ const actor = (s: unknown): s is string => typeof s === 'string' && s.trim() ===
 export function assertFiscalRatioDefinition(value: unknown): asserts value is FiscalRatioDefinition {
   if (!value || typeof value !== 'object' || Array.isArray(value)) fail();
   const v = value as Record<string, unknown>;
-  if (Object.keys(v).length !== 4 ||
+  const prototype = Object.getPrototypeOf(v);
+  if ((prototype !== Object.prototype && prototype !== null) ||
+      Reflect.ownKeys(v).length !== 4 || Object.keys(v).length !== 4 ||
       !['formula', 'numerator', 'denominator', 'basis'].every(k => Object.hasOwn(v, k)) ||
       v.formula !== 'RATIO_MINOR_UNITS' ||
       typeof v.basis !== 'string' ||
@@ -38,7 +41,7 @@ export function assertFiscalRatioDefinition(value: unknown): asserts value is Fi
 export function assertReviewedSource(rule: VersionEvidence, source: LegalEvidence): void {
   if (!rule || !source || source.status !== 'REVIEWED' ||
       rule.tenantId !== source.tenantId || rule.legalSourceId !== source.id ||
-      !SHA.test(source.contentSha256) || rule.legalSourceSha256 !== source.contentSha256 ||
+      !isSha256(source.contentSha256) || rule.legalSourceSha256 !== source.contentSha256 ||
       !actor(source.reference) || !actor(source.reviewedBy) ||
       !(source.reviewedAt instanceof Date) || !Number.isFinite(source.reviewedAt.getTime())) fail();
   assertFiscalRatioDefinition(rule.definition);
@@ -60,7 +63,7 @@ export function assertActiveFiscalRule(rule: VersionEvidence): void {
   if (!rule || rule.status !== 'ACTIVE' || !actor(rule.createdBy) ||
       !actor(rule.reviewedBy) || !actor(rule.activatedBy) ||
       new Set([rule.createdBy, rule.reviewedBy, rule.activatedBy]).size !== 3 ||
-      !actor(rule.legalSourceId) || !rule.legalSourceSha256 || !SHA.test(rule.legalSourceSha256)) fail();
+      !actor(rule.legalSourceId) || !isSha256(rule.legalSourceSha256)) fail();
   assertFiscalRatioDefinition(rule.definition);
 }
 export function assertSupersession(newer: VersionEvidence, predecessor: VersionEvidence): void {

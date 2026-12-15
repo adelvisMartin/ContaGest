@@ -236,17 +236,20 @@ export async function listFiscalRuleVersions(tenantId: string, ruleKey?: string)
 
 export async function resolveFiscalRules(db: FiscalDb, input: { tenantId: string; ruleKeys: string[]; effectiveAt: Date }) {
   if (!input.ruleKeys.length) return [];
-  const rows = await db.$queryRaw<FiscalRuleVersionRow[]>(Prisma.sql`
-    SELECT r.*
+  // Count all effective active candidates before validating their provenance.
+  // Filtering by a reviewed source could otherwise hide an overlapping rule.
+  const rows = await db.$queryRaw<Array<FiscalRuleVersionRow & { sourceVerified: boolean }>>(Prisma.sql`
+    SELECT r.*, EXISTS (
+      SELECT 1 FROM public."FiscalLegalSource" s
+      WHERE s."tenantId"=r."tenantId" AND s."id"=r."legalSourceId"
+        AND s."status"='REVIEWED' AND r."legalSourceSha256"=s."contentSha256"
+        AND s."reviewedBy" IS NOT NULL AND s."reviewedBy" <> s."createdBy"
+        AND s."reviewedAt" IS NOT NULL
+    ) AS "sourceVerified"
     FROM public."FiscalRuleVersion" r
-    JOIN public."FiscalLegalSource" s
-      ON s."tenantId"=r."tenantId" AND s."id"=r."legalSourceId"
     WHERE r."tenantId" = ${input.tenantId}
       AND r."ruleKey" IN (${Prisma.join(input.ruleKeys)})
-      AND r."status" = 'ACTIVE' AND s."status" = 'REVIEWED'
-      AND s."reviewedBy" IS NOT NULL AND s."reviewedBy" <> s."createdBy"
-      AND s."reviewedAt" IS NOT NULL
-      AND r."legalSourceSha256" = s."contentSha256"
+      AND r."status" = 'ACTIVE'
       AND r."effectiveFrom" <= ${input.effectiveAt}
       AND (r."effectiveTo" IS NULL OR r."effectiveTo" > ${input.effectiveAt})
     ORDER BY r."ruleKey", r."effectiveFrom" DESC, r."version" DESC
@@ -260,6 +263,10 @@ export async function resolveFiscalRules(db: FiscalDb, input: { tenantId: string
   if (input.ruleKeys.some(key => counts.get(key) !== 1)) {
     throw new HttpError(409, 'Más de una regla fiscal vigente coincide con el selector.', { code: 'FISCAL_RULE_AMBIGUOUS' });
   }
+  const unverified = rows.filter(rule => !rule.sourceVerified).map(rule => rule.ruleKey);
+  if (unverified.length) {
+    throw new HttpError(422, 'No existe una regla fiscal vigente para todos los ruleKeys solicitados.', { code: 'FISCAL_RULE_NOT_EFFECTIVE', missing: unverified });
+  }
   try {
     for (const rule of rows) {
       assertActiveFiscalRule(rule);
@@ -268,7 +275,7 @@ export async function resolveFiscalRules(db: FiscalDb, input: { tenantId: string
   } catch {
     throw new HttpError(409, 'La regla fiscal vigente no conserva evidencia íntegra.', { code: 'FISCAL_RULE_EVIDENCE_INTEGRITY' });
   }
-  return rows;
+  return rows.map(({ sourceVerified, ...rule }) => rule);
 }
 
 export async function allocateFiscalNumber(db: FiscalDb, input: { tenantId: string; kind: string; prefix: string; width: number }) {
