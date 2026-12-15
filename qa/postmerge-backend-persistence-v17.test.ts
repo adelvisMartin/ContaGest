@@ -194,8 +194,8 @@ test('post-merge real persistence: CRUD, audit, licensing and tenant isolation',
       // trigger. Remove only this isolated fixture's generated catalog, in
       // dependency order, without disabling FK or immutability guards.
       await prisma.$transaction(async(tx)=>{
-        await tx.$executeRaw`DELETE FROM public."PriceEntry" WHERE "tenantId"=${foreignTenant.id}`;
-        await tx.$executeRaw`DELETE FROM public."PriceBook" WHERE "tenantId"=${foreignTenant.id}`;
+        await tx.priceEntry.deleteMany({where:{tenantId:foreignTenant.id,targetType:'product'}});
+        await tx.priceBook.deleteMany({where:{tenantId:foreignTenant.id,code:'LEGACY_PRODUCT',isSystem:true}});
         await tx.product.deleteMany({where:{tenantId:foreignTenant.id}});
         await tx.tenant.delete({where:{id:foreignTenant.id}});
       });

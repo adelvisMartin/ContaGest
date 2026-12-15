@@ -26,3 +26,14 @@ test('#778 IGTF issuance requires a reviewed tenant taxpayer profile and snapsho
   assert.match(routes,/const requiresProfile = requiresVerifiedTaxpayerProfile\(req\.body\.module, req\.body\.kind\)/);
   assert.match(routes,/requiresProfile\s*\? await getEffectiveTaxpayerProfile\(tx, ctx\.tenantId, effectiveAt\)/);
 });
+
+test('#774 source provenance is checked without hiding ambiguous ACTIVE profiles',()=>{
+  const repo=readFileSync(new URL('../backend/src/modules/fiscal/taxpayer-profile.repository.ts',import.meta.url),'utf8');
+  const lookup=repo.split('export async function getEffectiveTaxpayerProfile(')[1].split('export async function transitionTaxpayerProfile(')[0];
+  const source=lookup.split('SELECT p.*, EXISTS (')[1].split(') AS "sourceVerified"')[0];
+  for(const field of ["s.\"tenantId\"=p.\"tenantId\"","s.\"id\"=p.\"legalSourceId\"","s.\"reference\"=p.\"sourceReference\"","s.\"contentSha256\"=p.\"sourceContentSha256\"","s.\"status\"='REVIEWED'","s.\"reviewedBy\" IS NOT NULL","s.\"reviewedBy\"<>s.\"createdBy\"","s.\"reviewedAt\" IS NOT NULL"])assert.ok(source.includes(field),field);
+  const candidates=lookup.split('FROM public."TaxpayerProfileVersion" p')[1].split('`);')[0];
+  assert.doesNotMatch(candidates,/sourceVerified|FiscalLegalSource|JOIN/);
+  assert.ok(lookup.indexOf('resolveActiveTaxpayerProfile(profiles')<lookup.indexOf('row.sourceVerified===true'));
+  assert.ok(lookup.includes('TAXPAYER_PROFILE_SOURCE_UNVERIFIED'));
+});

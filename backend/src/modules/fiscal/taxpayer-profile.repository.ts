@@ -77,6 +77,8 @@ export async function getEffectiveTaxpayerProfile(
         AND s."status"='REVIEWED'
         AND s."reference"=p."sourceReference"
         AND s."contentSha256"=p."sourceContentSha256"
+        AND s."reviewedBy" IS NOT NULL AND s."reviewedBy"<>s."createdBy"
+        AND s."reviewedAt" IS NOT NULL
     ) AS "sourceVerified"
     FROM public."TaxpayerProfileVersion" p
     WHERE p."tenantId"=${tenantId} AND p."status"='ACTIVE'
