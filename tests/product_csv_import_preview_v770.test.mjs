@@ -46,6 +46,14 @@ test('rejects formula prefixes hidden by ignorable Unicode but keeps emoji joine
  assert.equal(ok.errorCount,0);
 });
 
+test('rejects hidden controls before trimming catalog labels, but accepts ordinary spaces',()=>{
+ for(const hidden of ['\ufeff','\u0085','\u2028','\u2029']){
+   assert.deepEqual(go(`sku,name\nA1,${hidden}Producto`).errors,[{row:2,code:'UNSAFE_TEXT',column:'name'}]);
+   assert.deepEqual(go(`sku,name,description\nA1,Producto,Descripción${hidden}`).errors,[{row:2,code:'UNSAFE_TEXT',column:'description'}]);
+ }
+ assert.equal(go('sku,name\nA1, Producto ').rows[0].name,'Producto');
+});
+
 test('checks untrimmed cells for unsafe controls before normalization',()=>{
  for(const value of ['\u0085Producto','Producto\ufeff','\tProducto','Producto\u2028']){
    const r=go(`sku,name\nA1,${value}`);

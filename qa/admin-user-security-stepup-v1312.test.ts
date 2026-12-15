@@ -16,9 +16,8 @@ test('#1312 privileged user mutations require the actor password on disposable P
   const oldSessionToken=await h.issueSessionTokenFor({id:target.id,email:target.email});
   t.after(async()=>{
     try {
-      await h.prisma.auditLog.deleteMany({where:{
-        tenantId:h.tenant.id,entity:'UserProfile',entityId:target.id
-      }});
+      // AuditLog is append-only. Keep forensic evidence in the disposable DB;
+      // remove only the fixture session and target identity below.
       await h.prisma.$executeRaw`
         DELETE FROM public."UserSession"
         WHERE "tenantId"=${h.tenant.id} AND "userId"=${target.id}

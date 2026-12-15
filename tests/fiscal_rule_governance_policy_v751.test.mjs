@@ -18,6 +18,12 @@ test('#751 guard migrations use paired PostgreSQL dollar quotes for provenance a
   assert.doesNotMatch(sql,/LANGUAGE plpgsql[\s\S]{0,50}AS \$(?!\$)/);
 });
 
+test('active rule use revalidates independent actors, legal hash and typed formula',()=>{
+ const active={...reviewed,status:'ACTIVE',activatedBy:'activator'};
+ assert.doesNotThrow(()=>assertActiveFiscalRule(active));
+ for(const changed of [{status:'SUPERSEDED'},{activatedBy:'creator'},{activatedBy:'ruleReviewer'},{reviewedBy:null},{legalSourceId:null},{legalSourceSha256:'not-hash'},{definition:{...draft.definition,formula:'eval'}}])deny(()=>assertActiveFiscalRule({...active,...changed}));
+});
+
 const active = {...reviewed,status:'ACTIVE',activatedBy:'activator'};
 test('active rule accepts independent approval and typed formula', () => {
   assert.doesNotThrow(() => assertActiveFiscalRule(active));
@@ -31,7 +37,7 @@ test('resolver counts all effective candidates before checking provenance and hi
   const repository=readFileSync(new URL('../backend/src/modules/fiscal/fiscal.repository.ts',import.meta.url),'utf8');
   const resolver=repository.slice(repository.indexOf('export async function resolveFiscalRules'),repository.indexOf('export async function allocateFiscalNumber'));
   assert.match(resolver,/SELECT r\.\*, EXISTS \(/);
-  assert.match(resolver,/s\."reviewedBy"<>s\."createdBy"/);
+  assert.match(resolver,/s\."reviewedBy"\s*<>\s*s\."createdBy"/);
   assert.ok(resolver.indexOf('FISCAL_RULE_AMBIGUOUS') < resolver.indexOf('const unverified'));
   assert.match(resolver,/assertActiveFiscalRule\(rule\)/);
   assert.match(resolver,/return rows\.map\(\(\{ sourceVerified, \.\.\.rule \}\) => rule\)/);

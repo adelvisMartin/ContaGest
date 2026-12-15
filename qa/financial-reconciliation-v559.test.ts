@@ -91,7 +91,7 @@ test('issue #559 reconciles the golden financial dataset end-to-end on isolated 
   const sha = candidateSha();
   const databaseRows = await h.prisma.$queryRaw<Array<{ name: string }>>`SELECT current_database() AS name`;
   const database = databaseRows[0]?.name || '';
-  assert.match(database, /finance_v559$/, 'issue #559 must run only on the disposable *_finance_v559 database');
+  assert.match(database, /^contagest_finance_v559_run_e2e$/, 'issue #559 must run only on the disposable reconciliation clone');
 
   const migrations = await h.prisma.$queryRaw<Array<{ migration_name: string; checksum: string; finished_at: Date | null }>>`
     SELECT migration_name, checksum, finished_at

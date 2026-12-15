@@ -243,7 +243,7 @@ export async function resolveFiscalRules(db: FiscalDb, input: { tenantId: string
       SELECT 1 FROM public."FiscalLegalSource" s
       WHERE s."tenantId"=r."tenantId" AND s."id"=r."legalSourceId"
         AND s."status"='REVIEWED' AND r."legalSourceSha256"=s."contentSha256"
-        AND s."reviewedBy" IS NOT NULL AND s."reviewedBy"<>s."createdBy"
+        AND s."reviewedBy" IS NOT NULL AND s."reviewedBy" <> s."createdBy"
         AND s."reviewedAt" IS NOT NULL
     ) AS "sourceVerified"
     FROM public."FiscalRuleVersion" r

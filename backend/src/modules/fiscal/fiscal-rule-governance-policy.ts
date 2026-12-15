@@ -58,13 +58,6 @@ export function assertRuleActivation(rule: VersionEvidence, activatorId: string,
       activatorId === rule.createdBy || activatorId === rule.reviewedBy ||
       rule.activatedBy !== null) fail();
 }
-export function assertSupersession(newer: VersionEvidence, predecessor: VersionEvidence): void {
-  if (!newer || !predecessor || newer.id === predecessor.id ||
-      newer.tenantId !== predecessor.tenantId || newer.ruleKey !== predecessor.ruleKey ||
-      !Number.isSafeInteger(newer.version) || !Number.isSafeInteger(predecessor.version) ||
-      newer.version <= predecessor.version || predecessor.status !== 'ACTIVE') fail();
-}
-
 /** Recheck persisted activation evidence and the typed formula at use time. */
 export function assertActiveFiscalRule(rule: VersionEvidence): void {
   if (!rule || rule.status !== 'ACTIVE' || !actor(rule.createdBy) ||
@@ -72,4 +65,10 @@ export function assertActiveFiscalRule(rule: VersionEvidence): void {
       new Set([rule.createdBy, rule.reviewedBy, rule.activatedBy]).size !== 3 ||
       !actor(rule.legalSourceId) || !isSha256(rule.legalSourceSha256)) fail();
   assertFiscalRatioDefinition(rule.definition);
+}
+export function assertSupersession(newer: VersionEvidence, predecessor: VersionEvidence): void {
+  if (!newer || !predecessor || newer.id === predecessor.id ||
+      newer.tenantId !== predecessor.tenantId || newer.ruleKey !== predecessor.ruleKey ||
+      !Number.isSafeInteger(newer.version) || !Number.isSafeInteger(predecessor.version) ||
+      newer.version <= predecessor.version || predecessor.status !== 'ACTIVE') fail();
 }

@@ -221,6 +221,7 @@ router.post('/', requirePermission('sales.manage'), validateBody(saleSchema), as
     // Revalidate tenant-owned references in the same transaction as creation,
     // using the canonical guard already shared with purchases and middleware.
     await validateTenantMutationReferences(tx, ctx.tenantId, '/sales', req.body);
+    const issueDate = req.body.issueDate || res.locals.canonicalSalesPricingInstant || new Date();
     if (req.body.status !== 'draft') await assertPeriodOpen(ctx.tenantId, req.body.fiscalPeriod, tx);
     const policy = await getFxPolicy(ctx.tenantId, tx);
     const fx = resolveFxContext({
@@ -229,7 +230,7 @@ router.post('/', requirePermission('sales.manage'), validateBody(saleSchema), as
       exchangeRate: req.body.exchangeRate,
       rateDate: req.body.exchangeRateDate,
       rateSource: req.body.exchangeRateSource,
-      documentDate: req.body.issueDate || new Date()
+      documentDate: issueDate
     });
     const number = req.body.number || (await allocateDocumentNumber({ tenantId: ctx.tenantId, key: SALES_INVOICE_SEQUENCE_KEY }, tx)).number;
     const sale = await tx.salesInvoice.create({
@@ -238,7 +239,7 @@ router.post('/', requirePermission('sales.manage'), validateBody(saleSchema), as
         clientId: req.body.clientId,
         number,
         controlNo: req.body.controlNo,
-        issueDate: req.body.issueDate,
+        issueDate,
         fiscalPeriod: req.body.fiscalPeriod,
         currency: fx.originalCurrency,
         exchangeRate: fx.exchangeRate,

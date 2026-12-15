@@ -23,9 +23,8 @@ test('#1288 master exports enforce real tenant/role/session boundaries',async(t)
           DELETE FROM public."UserSession" WHERE "tenantId"=${h.tenant.id} AND "userId"=${id}
         `;
       }
-      await h.prisma.auditLog.deleteMany({where:{
-        tenantId:h.tenant.id,action:'data.export.master',createdAt:{gte:startedAt}
-      }});
+      // Retain append-only forensic evidence in the disposable database.
+      // The audit records are owned by the seed admin, not fixture identities.
       await h.prisma.userProfile.deleteMany({where:{id:{in:allocations.userIds},tenantId:h.tenant.id}});
       await h.prisma.client.deleteMany({where:{id:{in:allocations.clientIds}}});
       await h.prisma.tenant.deleteMany({where:{id:{in:allocations.tenantIds}}});
