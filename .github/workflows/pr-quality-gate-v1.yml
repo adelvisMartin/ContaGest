@@ -180,7 +180,22 @@ jobs:
           npm run test:backend:financial:decimal:real
 
       - name: Ledger posting and authorization
-        run: npm run test:backend:ledger:real
+        env:
+          PGPASSWORD: postgres
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/contagest_ledger_v91_api_e2e?schema=public
+          DATABASE_RUNTIME_URL: postgresql://postgres:postgres@127.0.0.1:5432/contagest_ledger_v91_api_e2e?schema=public
+          DIRECT_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/contagest_ledger_v91_api_e2e?schema=public
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Dedicated empty database on this job's disposable PostgreSQL service.
+          # Never widen the specialist harness allowlist to the shared QA database.
+          createdb -h 127.0.0.1 -p 5432 -U postgres --maintenance-db=postgres --template=template0 contagest_ledger_v91_api_e2e
+          trap 'status=$?; dropdb -h 127.0.0.1 -p 5432 -U postgres --maintenance-db=postgres contagest_ledger_v91_api_e2e || exit 1; exit "$status"' EXIT
+          psql -h 127.0.0.1 -p 5432 -U postgres -d contagest_ledger_v91_api_e2e -v ON_ERROR_STOP=1 -f ops/database/prepare-supabase-ephemeral.sql
+          npm --workspace backend run prisma:deploy
+          npm --workspace backend run prisma:seed
+          npm run test:backend:ledger:real
 
       - name: Idempotency and replay safety
         run: npm run test:backend:idempotency:real
