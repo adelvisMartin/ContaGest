@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { assertFiscalRatioDefinition, assertRuleReview, assertRuleActivation, assertSupersession } from '../backend/src/modules/fiscal/fiscal-rule-governance-policy.ts';
+import { assertFiscalRatioDefinition, assertRuleReview, assertRuleActivation, assertSupersession, assertActiveFiscalRule } from '../backend/src/modules/fiscal/fiscal-rule-governance-policy.ts';
 const source={id:'s',tenantId:'tenantA',status:'REVIEWED',reference:'synthetic',contentSha256:'a'.repeat(64),reviewedBy:'sourceReviewer',reviewedAt:new Date('2026-01-01T00:00:00Z')};
 const draft={id:'r1',tenantId:'tenantA',ruleKey:'iva.synthetic',version:1,status:'DRAFT',createdBy:'creator',reviewedBy:null,activatedBy:null,legalSourceId:'s',legalSourceSha256:'a'.repeat(64),definition:{formula:'RATIO_MINOR_UNITS',numerator:1,denominator:10,basis:'taxable_minor'}};
 const reviewed={...draft,status:'REVIEWED',reviewedBy:'ruleReviewer'};
@@ -16,4 +16,23 @@ test('#751 guard migrations use paired PostgreSQL dollar quotes for provenance a
   assert.match(sql,/CREATE FUNCTION public\.contagest_751_guard_legal_source\(\)[\s\S]*?AS \$\$\s*BEGIN/);
   assert.match(sql,/RAISE EXCEPTION 'FISCAL_LEGAL_SOURCE_IMMUTABLE'[\s\S]*?END;\s*\$\$;/);
   assert.doesNotMatch(sql,/LANGUAGE plpgsql[\s\S]{0,50}AS \$(?!\$)/);
+});
+
+const active = {...reviewed,status:'ACTIVE',activatedBy:'activator'};
+test('active rule accepts independent approval and typed formula', () => {
+  assert.doesNotThrow(() => assertActiveFiscalRule(active));
+});
+test('active rule rejects missing or repeated actors, source evidence and invalid DSL', () => {
+  for (const change of [{status:'REVIEWED'},{status:'SUPERSEDED'},{createdBy:null},{reviewedBy:'creator'},{activatedBy:'ruleReviewer'},{activatedBy:'creator'},{activatedBy:' '},{legalSourceId:null},{legalSourceSha256:null},{legalSourceSha256:'invalid'},{definition:{...active.definition,denominator:0}},{definition:{...active.definition,formula:'eval'}}]) {
+    assert.throws(() => assertActiveFiscalRule({...active,...change}), /FISCAL_RULE_GOVERNANCE_DENIED/);
+  }
+});
+test('resolver counts all effective candidates before checking provenance and hides internal flag', () => {
+  const repository=readFileSync(new URL('../backend/src/modules/fiscal/fiscal.repository.ts',import.meta.url),'utf8');
+  const resolver=repository.slice(repository.indexOf('export async function resolveFiscalRules'),repository.indexOf('export async function allocateFiscalNumber'));
+  assert.match(resolver,/SELECT r\.\*, EXISTS \(/);
+  assert.match(resolver,/s\."reviewedBy"<>s\."createdBy"/);
+  assert.ok(resolver.indexOf('FISCAL_RULE_AMBIGUOUS') < resolver.indexOf('const unverified'));
+  assert.match(resolver,/assertActiveFiscalRule\(rule\)/);
+  assert.match(resolver,/return rows\.map\(\(\{ sourceVerified, \.\.\.rule \}\) => rule\)/);
 });

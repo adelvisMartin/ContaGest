@@ -61,3 +61,12 @@ export function assertSupersession(newer: VersionEvidence, predecessor: VersionE
       !Number.isSafeInteger(newer.version) || !Number.isSafeInteger(predecessor.version) ||
       newer.version <= predecessor.version || predecessor.status !== 'ACTIVE') fail();
 }
+
+/** Recheck persisted activation evidence and the typed formula at use time. */
+export function assertActiveFiscalRule(rule: VersionEvidence): void {
+  if (!rule || rule.status !== 'ACTIVE' || !actor(rule.createdBy) ||
+      !actor(rule.reviewedBy) || !actor(rule.activatedBy) ||
+      new Set([rule.createdBy, rule.reviewedBy, rule.activatedBy]).size !== 3 ||
+      !actor(rule.legalSourceId) || !rule.legalSourceSha256 || !SHA.test(rule.legalSourceSha256)) fail();
+  assertFiscalRatioDefinition(rule.definition);
+}
