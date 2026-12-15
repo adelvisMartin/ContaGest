@@ -36,3 +36,15 @@ test('resolver counts all effective candidates before checking provenance and hi
   assert.match(resolver,/assertActiveFiscalRule\(rule\)/);
   assert.match(resolver,/return rows\.map\(\(\{ sourceVerified, \.\.\.rule \}\) => rule\)/);
 });
+
+test('fiscal hashes must be strings without coercion', () => {
+  const coercible = { toString: () => 'a'.repeat(64) };
+  deny(() => assertActiveFiscalRule({...active,legalSourceSha256:coercible}));
+  deny(() => assertRuleReview({...draft,legalSourceSha256:coercible},'ruleReviewer',{...source,contentSha256:coercible}));
+});
+test('fiscal formula rejects hidden and non-JSON properties', () => {
+  const symbol = {...draft.definition,[Symbol('unexpected')]:true};
+  const hidden = Object.defineProperty({...draft.definition},'hidden',{value:true});
+  const inherited = Object.assign(Object.create({unexpected:true}),draft.definition);
+  for (const definition of [symbol,hidden,inherited]) deny(() => assertFiscalRatioDefinition(definition));
+});
