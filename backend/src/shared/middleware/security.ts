@@ -1,7 +1,7 @@
 import type { Request, Response, NextFunction } from 'express';
 import crypto, { randomUUID } from 'node:crypto';
 import cors from 'cors';
-import rateLimit from 'express-rate-limit';
+import { rateLimit } from 'express-rate-limit';
 import { env, isProd, isProductionDeployment, isVercelPreview, jwtSecretReady, licenseSecretReady } from '../../config/env.js';
 import { HttpError } from '../http.js';
 import { COOKIE_NAMES, readCookie } from '../auth/sessionCookies.js';
