@@ -250,6 +250,15 @@ async function bootstrapApp(){
     try{applyAuthenticatedSession(await AuthService.me());}
     catch(error){if(requested!=='login')rememberProtectedRoute(requested);if(Number(error?.status)===401)UrlStateService.navigate('login',{}, {replace:true});else console.warn('[ContaGest Session Bootstrap]',error);}
   }
+  // Keep the actual Store route aligned with the anonymous login surface.
+  // Preserve the requested destination without rewriting its URL or query.
+  if(!AuthService.isAuthenticated()){
+    const current=Store.get().route||'dashboard';
+    if(current!=='login'){
+      rememberProtectedRoute(current);
+      Store.set({route:'login'});
+    }
+  }
   appReady=true;
   await render({force:true});
 }

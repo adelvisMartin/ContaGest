@@ -76,6 +76,52 @@ test.describe('#221 CAPTCHA/login fail-closed and recovery',()=>{
     await expect(ui.token).not.toHaveValue('');
   });
 
+
+  test('background BCV refresh preserves the mounted anonymous login and challenge',async({page})=>{
+    let releaseRate,rateRequested=false,attempts=0;
+    const rateGate=new Promise(resolve=>{releaseRate=resolve;});
+    const rate=987.65;
+    await page.route('**/api/v1/currency/bcv',async(route)=>{
+      rateRequested=true;
+      await rateGate;
+      const origin=route.request().headers()['origin'];
+      await route.fulfill({status:200,contentType:'application/json',
+        headers:origin?{'access-control-allow-origin':origin,'access-control-allow-credentials':'true'}:{},
+        body:JSON.stringify({ok:true,data:{rate,source:'QA synthetic',updatedAt:new Date().toISOString()}})});
+    });
+    await stubCaptcha(page,async(route)=>{
+      attempts++;
+      await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(challenge('bcv-'+attempts))});
+    });
+    try{
+      const ui=await openLogin(page);
+      await expect(ui.form).toHaveAttribute('data-captcha-ready','true');
+      const originalForm=await ui.form.elementHandle();
+      const token=await ui.token.inputValue();
+      expect(token).not.toBe('');
+      await expect.poll(()=>rateRequested).toBe(true);
+      releaseRate();
+      // Wait for the actual Store write, not an arbitrary delay.
+      await page.waitForFunction((expectedRate)=>Object.keys(localStorage).some(key=>{
+        if(!key.startsWith('contagest_ve_enterprise_v7_state:'))return false;
+        try{return JSON.parse(localStorage.getItem(key))?.bcv?.rate===expectedRate;}catch{return false;}
+      }),rate);
+      const persistedRoute=await page.evaluate((expectedRate)=>{
+        for(const key of Object.keys(localStorage)){
+          if(!key.startsWith('contagest_ve_enterprise_v7_state:'))continue;
+          try{const snapshot=JSON.parse(localStorage.getItem(key));if(snapshot?.bcv?.rate===expectedRate)return snapshot.route;}catch{}
+        }
+        return null;
+      },rate);
+      expect(persistedRoute).toBe('login');
+      expect(await originalForm.evaluate(node=>node.isConnected&&node===document.getElementById('loginForm'))).toBe(true);
+      await expect(ui.token).toHaveValue(token);
+      await expect(ui.submit).toBeEnabled();
+      expect(attempts).toBe(1);
+      expect(await page.evaluate(()=>sessionStorage.getItem('cg_post_login_route'))).toBe('dashboard');
+    }finally{releaseRate();}
+  });
+
   test('infrastructure failure remains fail-closed and manual refresh recovers without page reload',async({page})=>{
     let attempts=0;
     await stubCaptcha(page,async(route)=>{

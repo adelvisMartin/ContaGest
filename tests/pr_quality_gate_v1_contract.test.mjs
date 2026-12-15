@@ -53,3 +53,79 @@ test('Vercel no se usa como sustituto de QA determinista', () => {
   assert.match(workflow, /BLOCKED_INFRA/);
   assert.doesNotMatch(workflow, /vercel deploy|vercel --prod/i);
 });
+
+test('#1410 decimal specialist runs in a fresh approved database without widening its guard', async () => {
+  const { assertQaDisposableDatabaseConfig } = await import('../qa/support/disposable-database-guard-v1288.mjs');
+  const specialist = await readFile(new URL('../qa/financial-decimal-real-v90.test.ts', import.meta.url), 'utf8');
+  const approved = [...(specialist.match(/approvedDatabaseNames:\s*\[([^\]]+)\]/)?.[1] || '').matchAll(/'([^']+)'/g)].map(match => match[1]);
+  assert.deepEqual(approved, ['contagest_financial_v90_e2e', 'contagest_ledger_v91_api_e2e']);
+  const step = workflow.split('      - name: Decimal invariants against real PostgreSQL\n')[1]?.split('\n      - name:')[0] || '';
+  const env = { NODE_ENV: 'test' };
+  for (const key of ['DATABASE_URL', 'DATABASE_RUNTIME_URL', 'DIRECT_DATABASE_URL']) {
+    const value = step.match(new RegExp('^          ' + key + ': (.+)$', 'm'))?.[1];
+    assert.ok(value, 'missing specialist alias ' + key);
+    env[key] = value;
+  }
+  assert.equal(new Set([env.DATABASE_URL, env.DATABASE_RUNTIME_URL, env.DIRECT_DATABASE_URL]).size, 1);
+  assert.equal(assertQaDisposableDatabaseConfig(env, approved), approved[0]);
+  const shared = 'postgresql://postgres:synthetic@127.0.0.1:5432/contagest_pr_quality_e2e?schema=public';
+  assert.throws(() => assertQaDisposableDatabaseConfig({ NODE_ENV: 'test', DATABASE_URL: shared }, approved), /QA_EPHEMERAL_DATABASE_REQUIRED/);
+  assert.throws(() => assertQaDisposableDatabaseConfig({ ...env, DATABASE_RUNTIME_URL: shared }, approved), /QA_EPHEMERAL_DATABASE_REQUIRED/);
+  assert.throws(() => assertQaDisposableDatabaseConfig({ ...env, NODE_ENV: 'production' }, approved), /QA_EPHEMERAL_DATABASE_REQUIRED/);
+  const commands = [
+    'createdb -h 127.0.0.1 -p 5432 -U postgres --maintenance-db=postgres --template=template0 ' + approved[0],
+    "trap 'status=$?; dropdb -h 127.0.0.1 -p 5432 -U postgres --maintenance-db=postgres " + approved[0],
+    'psql -h 127.0.0.1 -p 5432 -U postgres -d ' + approved[0] + ' -v ON_ERROR_STOP=1 -f ops/database/prepare-supabase-ephemeral.sql',
+    'npm --workspace backend run prisma:deploy',
+    'npm --workspace backend run prisma:seed',
+    'npm run test:backend:financial:decimal:real'
+  ];
+  let position = -1;
+  for (const command of commands) {
+    const next = step.indexOf(command);
+    assert.ok(next > position, 'missing or out-of-order command: ' + command);
+    position = next;
+  }
+  assert.match(step, /set -euo pipefail/);
+  assert.match(step, /\|\| exit 1; exit "\$status"' EXIT/);
+});
+
+test('#1410 ledger authorization and immutability run in their own approved database', async () => {
+  const { assertQaDisposableDatabaseConfig } = await import('../qa/support/disposable-database-guard-v1288.mjs');
+  const approved = ['contagest_ledger_v91_api_e2e'];
+  for (const path of ['ledger-posting-authz-v91.test.ts', 'ledger-posting-real-v91.test.ts']) {
+    const source = await readFile(new URL('../qa/' + path, import.meta.url), 'utf8');
+    assert.match(source, /assert\.equal\(database\[0\]\?\.name, 'contagest_ledger_v91_api_e2e'/);
+  }
+  const step = workflow.split('      - name: Ledger posting and authorization\n')[1]?.split('\n      - name:')[0] || '';
+  const env = { NODE_ENV: 'test' };
+  for (const key of ['DATABASE_URL', 'DATABASE_RUNTIME_URL', 'DIRECT_DATABASE_URL']) {
+    const value = step.match(new RegExp('^          ' + key + ': (.+)$', 'm'))?.[1];
+    assert.ok(value, 'missing ledger alias ' + key);
+    env[key] = value;
+  }
+  assert.equal(new Set([env.DATABASE_URL, env.DATABASE_RUNTIME_URL, env.DIRECT_DATABASE_URL]).size, 1);
+  assert.equal(assertQaDisposableDatabaseConfig(env, approved), approved[0]);
+  for (const name of ['contagest_pr_quality_e2e', 'contagest_financial_v90_e2e']) {
+    const other = env.DATABASE_URL.replace(approved[0], name);
+    assert.throws(() => assertQaDisposableDatabaseConfig({ NODE_ENV: 'test', DATABASE_URL: other }, approved), /QA_EPHEMERAL_DATABASE_REQUIRED/);
+    assert.throws(() => assertQaDisposableDatabaseConfig({ ...env, DIRECT_DATABASE_URL: other }, approved), /QA_EPHEMERAL_DATABASE_REQUIRED/);
+  }
+  assert.throws(() => assertQaDisposableDatabaseConfig({ ...env, NODE_ENV: 'production' }, approved), /QA_EPHEMERAL_DATABASE_REQUIRED/);
+  const commands = [
+    'createdb -h 127.0.0.1 -p 5432 -U postgres --maintenance-db=postgres --template=template0 ' + approved[0],
+    "trap 'status=$?; dropdb -h 127.0.0.1 -p 5432 -U postgres --maintenance-db=postgres " + approved[0],
+    'psql -h 127.0.0.1 -p 5432 -U postgres -d ' + approved[0] + ' -v ON_ERROR_STOP=1 -f ops/database/prepare-supabase-ephemeral.sql',
+    'npm --workspace backend run prisma:deploy',
+    'npm --workspace backend run prisma:seed',
+    'npm run test:backend:ledger:real'
+  ];
+  let position = -1;
+  for (const command of commands) {
+    const next = step.indexOf(command);
+    assert.ok(next > position, 'missing or out-of-order command: ' + command);
+    position = next;
+  }
+  assert.match(step, /set -euo pipefail/);
+  assert.match(step, /\|\| exit 1; exit "\$status"' EXIT/);
+});
