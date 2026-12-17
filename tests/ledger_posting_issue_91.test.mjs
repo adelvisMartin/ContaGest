@@ -154,3 +154,10 @@ test('#1410 ledger API and SQL share one guard-approved disposable clone',()=>{
   assert.match(dbQa,/IF current_database\(\) <> 'contagest_ledger_v91_api_e2e' THEN/);
   assert.match(dbQa,/BEGIN;[\s\S]*ROLLBACK;/);
 });
+
+test('#1410 dedicated PG17 ledger QA rejects unauthenticated tenant headers',()=>{
+  assert.match(workflow,/^      ALLOW_DEV_TENANT_HEADER: 'false'$/m);
+  assert.doesNotMatch(workflow,/ALLOW_DEV_TENANT_HEADER:\s*['"]?true\b/);
+  assert.match(realQa,/issueSessionTokenFor\(userB, tenantB\.id\)/);
+  assert.match(realQa,/401, \{ headers: \{ 'x-tenant-id': tenantB\.id \} \}, ''/);
+});
