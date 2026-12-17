@@ -97,3 +97,16 @@ test('documentación registra compatibilidad, retención y observabilidad',()=>{
   assert.match(api,/Compatibilidad temporal sin key/);
   assert.match(api,/QA en PostgreSQL real/);
 });
+
+test('#1410 banking retry fixtures use the strict audited opening contract',()=>{
+  const schema=banking.match(/const createAccountSchema = z\.object\(\{[\s\S]*?\}\)\.strict\(\);/)?.[0]||'';
+  assert.match(schema,/openingBalance: decimalSchema\('money'\)\.optional\(\)/);
+  assert.doesNotMatch(schema,/\bbalance:/);
+  const openings=qa.split('\n').filter(line=>line.includes("h.ok('/banking/accounts'"));
+  assert.equal(openings.length,4);
+  assert.deepEqual(openings.map(line=>Number(line.match(/openingBalance:(\d+)/)?.[1])),[100,0,50,0]);
+  assert.ok(openings.every(line=>!/\bbalance:/.test(line)));
+  assert.doesNotMatch(qa,/h\.ok\('\/bank-accounts'/);
+  assert.equal((qa.match(/assert\.ok\(account\.openingMovementId,/g)||[]).length,2);
+  assert.equal((qa.match(/assert\.equal\(account\.openingMovementId,null,/g)||[]).length,2);
+});

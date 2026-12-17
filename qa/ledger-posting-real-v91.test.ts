@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRealBackendHarness } from './support/real-backend-harness.ts';
+import { createRealBackendHarness, acceptCurrentLegalForSyntheticQaActor } from './support/real-backend-harness.ts';
 import { randomUUID } from 'node:crypto';
 import { runWithRuntimeTenant } from '../backend/src/database/runtime-tenant-context.ts';
 import { updateDraftLedgerEntry } from '../backend/src/modules/accounting/accounting.service.ts';
@@ -515,49 +515,103 @@ test('issue #91 ledger lifecycle is immutable, reversible and tenant-scoped on r
     const tenantB = await h.prisma.tenant.create({
       data: { rif: `${RUN}-RIF-B`, name: `${RUN} Tenant B`, legalName: `${RUN} Tenant B` }
     });
-    const entryB = await h.prisma.ledgerEntry.create({
-      data: {
-        tenantId: tenantB.id,
-        fiscalPeriod: PERIOD_MANUAL,
-        description: `${RUN} tenant B draft`,
-        source: 'manual',
-        posted: false,
-        lines: {
-          create: [
-            { accountCode: `${RUN}.BD`, accountName: 'Tenant B debit', debit: '4.00', credit: '0.00' },
-            { accountCode: `${RUN}.BC`, accountName: 'Tenant B credit', debit: '0.00', credit: '4.00' }
-          ]
-        }
-      }
+    // A second tenant must authenticate through customer licensing and RBAC.
+    const userB = await h.prisma.userProfile.create({
+      data: { tenantId: tenantB.id, email: `${RUN.toLowerCase()}-b@example.test`, fullName: `${RUN} Accountant B`, status: 'active' }
+    });
+    const permissions = await h.prisma.permission.findMany({
+      where: { key: { in: ['accounting.view', 'accounting.post'] } }
+    });
+    assert.deepEqual(permissions.map(permission => permission.key).sort(), ['accounting.post', 'accounting.view']);
+    const roleB = await h.prisma.role.create({
+      data: { tenantId: tenantB.id, name: `${RUN} Accountant B`, system: false }
+    });
+    await h.prisma.userRole.create({ data: { userId: userB.id, roleId: roleB.id } });
+    await h.prisma.rolePermission.createMany({
+      data: permissions.map(permission => ({ roleId: roleB.id, permissionId: permission.id }))
     });
 
-    await h.status(`/accounting/entries/${entryB.id}/post`, 404, { method: 'POST' });
-    await h.status(`/accounting/entries/${entryB.id}/reverse`, 404, {
-      method: 'POST',
-      body: JSON.stringify({ fiscalPeriod: PERIOD_REVERSE })
-    });
-    await h.status(`/accounting/entries/${entryB.id}`, 404, {
-      method: 'PATCH',
-      body: JSON.stringify({
-        fiscalPeriod: PERIOD_MANUAL,
-        description: 'forbidden cross-tenant edit',
-        lines: [
-          { accountCode: `${RUN}.BD`, accountName: 'Tenant B debit', debit: '4.00' },
-          { accountCode: `${RUN}.BC`, accountName: 'Tenant B credit', credit: '4.00' }
-        ]
-      })
-    });
-    await h.status(`/accounting/entries/${entryB.id}`, 404, { method: 'DELETE' });
+    const customerId = `${RUN}-B-customer`;
+    const subscriptionId = `${RUN}-B-subscription`;
+    const subscriptionTenantId = `${RUN}-B-subscription-tenant`;
+    const licenseId = `${RUN}-B-license`;
+    await h.prisma.$executeRaw`
+      INSERT INTO public."CustomerAccount"
+        ("id","legalName","rif","segment","status","metadata","createdAt","updatedAt")
+      VALUES
+        (${customerId},${`${RUN} Tenant B Customer`},${`J-${RUN.slice(-8)}`},'qa','active','{}'::jsonb,now(),now())
+    `;
+    await h.prisma.$executeRaw`
+      INSERT INTO public."Subscription"
+        ("id","customerAccountId","planCode","customerSegment","billingCycle","currency","amount","status","startsAt","maxTenants","maxUsers","supportLevel","metadata","createdAt","updatedAt")
+      VALUES
+        (${subscriptionId},${customerId},'qa91','qa','monthly','USD',1,'active',now(),1,1,'standard','{}'::jsonb,now(),now())
+    `;
+    await h.prisma.$executeRaw`
+      INSERT INTO public."SubscriptionTenant"
+        ("id","subscriptionId","tenantId","status","createdAt","updatedAt")
+      VALUES
+        (${subscriptionTenantId},${subscriptionId},${tenantB.id},'active',now(),now())
+    `;
+    const keyHash = (randomUUID() + randomUUID()).replace(/-/g, '');
+    await h.prisma.$executeRaw`
+      INSERT INTO public."LicenseKey"
+        ("id","tenantId","userId","userEmail","plan","keyHash","keyPreview","modules","expiresAt","status","subscriptionId","createdAt","updatedAt")
+      VALUES
+        (${licenseId},${tenantB.id},${userB.id},${userB.email},'qa91',${keyHash},${`${RUN.slice(0, 12)}…`},'["contabilidad","libro-mayor"]'::jsonb,'2099-12-31T23:59:59.000Z'::timestamptz,'active',${subscriptionId},now(),now())
+    `;
 
-    const tenantBHeaders = { 'x-tenant-id': tenantB.id };
-    await h.status(`/accounting/entries/${manualPostedId}/post`, 404, { method: 'POST', headers: tenantBHeaders }, '');
-    await h.status(`/accounting/entries/${manualPostedId}/reverse`, 404, {
-      method: 'POST',
-      headers: tenantBHeaders,
-      body: JSON.stringify({ fiscalPeriod: PERIOD_REVERSE })
-    }, '');
-    const visibleToB = await h.ok('/accounting/entries', { headers: tenantBHeaders }, '');
+    const tokenB = await h.issueSessionTokenFor(userB, tenantB.id);
+    await acceptCurrentLegalForSyntheticQaActor(h, tokenB);
+    // Prove B can actually write and read its own ledger before testing denial.
+    const hB = { tenant: tenantB, prisma: h.prisma, ok: (path: string, options?: RequestInit) => h.ok(path, options, tokenB) };
+    await prepareQaManualPostingAccounts(hB, [
+      { code: `${RUN}.BD`, nature: 'debit' },
+      { code: `${RUN}.BC`, nature: 'credit' }
+    ]);
+    const body = JSON.stringify({
+      fiscalPeriod: PERIOD_MANUAL,
+      description: `${RUN} tenant B draft`,
+      lines: [
+        { accountCode: `${RUN}.BD`, accountName: 'Tenant B debit', debit: '4.00' },
+        { accountCode: `${RUN}.BC`, accountName: 'Tenant B credit', credit: '4.00' }
+      ]
+    });
+    const entryB = await hB.ok('/accounting/entries', { method: 'POST', body });
+    assert.equal(entryB.tenantId, tenantB.id);
+    assert.equal(entryB.posted, false);
+    const visibleToB = await hB.ok('/accounting/entries');
+    assert.ok(visibleToB.some((entry: any) => entry.id === entryB.id), 'Tenant B cannot read its own ledger');
     assert.equal(visibleToB.some((entry: any) => entry.id === manualPostedId), false, 'Tenant B enumerated Tenant A ledger');
+    const visibleToA = await h.ok('/accounting/entries');
+    assert.ok(visibleToA.some((entry: any) => entry.id === manualPostedId), 'Tenant A cannot read its own ledger');
+    assert.equal(visibleToA.some((entry: any) => entry.id === entryB.id), false, 'Tenant A enumerated Tenant B ledger');
+
+    const ids = [manualPostedId, entryB.id];
+    const capture = async () => ({
+      entries: await h.prisma.ledgerEntry.findMany({
+        where: { id: { in: ids } }, orderBy: { id: 'asc' }, include: { lines: { orderBy: { id: 'asc' } } }
+      }),
+      reversals: await h.prisma.ledgerEntry.count({ where: { reversalOfId: { in: ids } } }),
+      audits: await h.prisma.auditLog.count({ where: { entity: 'LedgerEntry', entityId: { in: ids } } })
+    });
+    const before = await capture();
+    assert.equal(before.entries.length, 2);
+
+    for (const [foreignId, token] of [[entryB.id, h.token], [manualPostedId, tokenB]]) {
+      await h.status(`/accounting/entries/${foreignId}/post`, 404, { method: 'POST' }, token);
+      await h.status(`/accounting/entries/${foreignId}/reverse`, 404, {
+        method: 'POST', body: JSON.stringify({ fiscalPeriod: PERIOD_REVERSE })
+      }, token);
+      await h.status(`/accounting/entries/${foreignId}`, 404, { method: 'PATCH', body }, token);
+      await h.status(`/accounting/entries/${foreignId}`, 404, { method: 'DELETE' }, token);
+    }
+    // A header alone cannot grant identity; a signed B session cannot be retargeted to A.
+    await h.status('/accounting/entries', 401, { headers: { 'x-tenant-id': tenantB.id } }, '');
+    const withForgedHeader = await h.ok('/accounting/entries', { headers: { 'x-tenant-id': h.tenant.id } }, tokenB);
+    assert.ok(withForgedHeader.some((entry: any) => entry.id === entryB.id));
+    assert.equal(withForgedHeader.some((entry: any) => entry.id === manualPostedId), false);
+    assert.deepEqual(await capture(), before, 'Denied cross-tenant mutations changed ledger or audit state');
   });
 
   await t.test('unauthenticated accounting access is denied', async () => {
