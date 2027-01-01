@@ -76,7 +76,7 @@
   },
   "dependencies": {
     "@prisma/client": "6.19.3",
-    "@supabase/supabase-js": "2.120.0",
+    "@supabase/supabase-js": "2.120.1",
     "bcryptjs": "3.0.3",
     "bwip-js": "4.11.4",
     "cors": "2.8.6",
@@ -100,7 +100,7 @@
     "@types/node": "22.20.8",
     "@types/pdfkit": "0.17.7",
     "@types/pg": "8.23.1",
-    "tsx": "4.23.15",
+    "tsx": "4.23.16",
     "typescript": "5.9.3"
   },
   "prisma": {
