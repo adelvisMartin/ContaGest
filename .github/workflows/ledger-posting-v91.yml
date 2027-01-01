@@ -62,7 +62,7 @@ jobs:
       JWT_SECRET: ledger_v91_only_jwt_secret_0123456789abcdefghijklmnopqrstuvwxyz_ABCDEF
       LICENSE_HASH_SECRET: ledger_v91_only_license_secret_0123456789abcdefghijklmnopqrstuvwxyz_XYZ
       SEED_ADMIN_PASSWORD: LedgerV91-QA-Only-Password-2026!
-      ALLOW_DEV_TENANT_HEADER: 'true'
+      ALLOW_DEV_TENANT_HEADER: 'false'
       SUPABASE_AUTH_FALLBACK: 'false'
       ALLOW_PUBLIC_REGISTER: 'false'
 

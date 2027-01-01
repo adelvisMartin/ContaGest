@@ -103,8 +103,10 @@ test('issue #92 financial idempotency is transactional on real PostgreSQL',async
   });
 
   await t.test('20 concurrent bank retries move the balance once',async()=>{
-    const account=await h.ok('/bank-accounts',{method:'POST',body:JSON.stringify({bankName:`${RUN} Bank`,accountNo:`${RUN}-BANK-20`,currency:'USD',balance:100})});
+    const account=await h.ok('/banking/accounts',{method:'POST',body:JSON.stringify({bankName:`${RUN} Bank`,accountNo:`${RUN}-BANK-20`,currency:'USD',openingBalance:100})});
     bankAccountIds.push(account.id);auditEntityIds.push(account.id);
+    assert.equal(num(account.balance),100,'Opening balance must be initialized by the banking API');
+    assert.ok(account.openingMovementId,'Nonzero opening balance requires an auditable movement');
     const body={accountId:account.id,description:`${RUN} bank 20`,reference:RUN,type:'income',currency:'USD',amount:35.5};
     const results=await concurrent(h,'/banking/movements',20,{method:'POST',headers:headers('BANK20'),body:JSON.stringify(body)});
     const ids=new Set(results.map((result:any)=>result.data.id));
@@ -123,8 +125,10 @@ test('issue #92 financial idempotency is transactional on real PostgreSQL',async
   });
 
   await t.test('same key with a different validated payload returns typed 409',async()=>{
-    const account=await h.ok('/bank-accounts',{method:'POST',body:JSON.stringify({bankName:`${RUN} Conflict Bank`,accountNo:`${RUN}-BANK-CONFLICT`,currency:'USD',balance:0})});
+    const account=await h.ok('/banking/accounts',{method:'POST',body:JSON.stringify({bankName:`${RUN} Conflict Bank`,accountNo:`${RUN}-BANK-CONFLICT`,currency:'USD',openingBalance:0})});
     bankAccountIds.push(account.id);auditEntityIds.push(account.id);
+    assert.equal(num(account.balance),0,'Opening balance must be initialized by the banking API');
+    assert.equal(account.openingMovementId,null,'Zero opening balance must not create a movement');
     const first={accountId:account.id,description:`${RUN} conflict`,type:'income',currency:'USD',amount:10};
     const created=await h.ok('/banking/movements',{method:'POST',headers:headers('CONFLICT','CONFLICT-A'),body:JSON.stringify(first)});auditEntityIds.push(created.id);
     const second=await h.status('/banking/movements',409,{method:'POST',headers:headers('CONFLICT','CONFLICT-B'),body:JSON.stringify({...first,amount:11})});
@@ -147,8 +151,10 @@ test('issue #92 financial idempotency is transactional on real PostgreSQL',async
   });
 
   await t.test('a committed result is replayable after the caller loses/ignores the first response',async()=>{
-    const account=await h.ok('/bank-accounts',{method:'POST',body:JSON.stringify({bankName:`${RUN} Replay Bank`,accountNo:`${RUN}-BANK-REPLAY`,currency:'USD',balance:50})});
+    const account=await h.ok('/banking/accounts',{method:'POST',body:JSON.stringify({bankName:`${RUN} Replay Bank`,accountNo:`${RUN}-BANK-REPLAY`,currency:'USD',openingBalance:50})});
     bankAccountIds.push(account.id);auditEntityIds.push(account.id);
+    assert.equal(num(account.balance),50,'Opening balance must be initialized by the banking API');
+    assert.ok(account.openingMovementId,'Nonzero opening balance requires an auditable movement');
     const body={accountId:account.id,description:`${RUN} replay`,type:'expense',currency:'USD',amount:8};
     const first=await h.request('/banking/movements',{method:'POST',headers:headers('REPLAY','REPLAY-A'),body:JSON.stringify(body)});
     assert.equal(first.response.status,200);auditEntityIds.push(first.data.id);
@@ -186,8 +192,10 @@ test('issue #92 financial idempotency is transactional on real PostgreSQL',async
   });
 
   await t.test('malformed key is rejected without executing the effect',async()=>{
-    const account=await h.ok('/bank-accounts',{method:'POST',body:JSON.stringify({bankName:`${RUN} Invalid Key Bank`,accountNo:`${RUN}-BANK-INVALID`,currency:'USD',balance:0})});
+    const account=await h.ok('/banking/accounts',{method:'POST',body:JSON.stringify({bankName:`${RUN} Invalid Key Bank`,accountNo:`${RUN}-BANK-INVALID`,currency:'USD',openingBalance:0})});
     bankAccountIds.push(account.id);auditEntityIds.push(account.id);
+    assert.equal(num(account.balance),0,'Opening balance must be initialized by the banking API');
+    assert.equal(account.openingMovementId,null,'Zero opening balance must not create a movement');
     const body={accountId:account.id,description:`${RUN} invalid key`,type:'income',currency:'USD',amount:5};
     const result=await h.status('/banking/movements',400,{method:'POST',headers:{'Idempotency-Key':'short','x-request-id':`${RUN}-INVALID`},body:JSON.stringify(body)});
     assert.equal(result.payload?.details?.code,'IDEMPOTENCY_KEY_INVALID');
